@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { FullQuad } from '../fx/FullQuad'
 import { shared } from './light'
+import { LOOK, rgb } from './looks'
 
 export type SkyAmount = { cube: number; width: number; steps: number }
 
@@ -16,7 +17,7 @@ const airFragment = /* glsl */ `
   varying vec2 vUv; uniform vec3 uSunDir;
   const float GROUND = 6360.0, SPACE = 6420.0;
   const vec3 RAY = vec3(5.802, 13.558, 33.1) * 1e-3, OZONE = vec3(0.650, 1.881, 0.085) * 1e-3;
-  const float MIE = 4.4e-3, MIE_LOST = 4.9e-3;
+  const float MIE = 4.4e-3 * ${LOOK.haze.toFixed(2)}, MIE_LOST = 4.9e-3 * ${LOOK.haze.toFixed(2)};
   vec3 air(float h) { return vec3(exp(-h / 8.0), exp(-h / 1.2), max(0.0, 1.0 - abs(h - 25.0) / 15.0)); }
   vec3 lost(vec3 a) { return RAY * a.x + MIE_LOST * a.y + OZONE * a.z; }
   float leave(vec3 p, vec3 d) { float b = dot(p, d), c = dot(p, p) - SPACE * SPACE; return -b + sqrt(max(b * b - c, 0.0)); }
@@ -71,7 +72,7 @@ const cloudFragment = /* glsl */ `
   float shell(float h, float y) { float b = EARTH * y; return -b + sqrt(b * b + 2.0 * EARTH * h + h * h); }
   float density(vec3 p, float h, bool fine) {
     vec3 q = p + vec3(4.5, 0.0, 3.0) * uWhen; q.xz += h * vec2(260.0, 160.0); // tops lean with the wind
-    float field = texture(uBlock, vec3(q.xz / 21000.0, 0.31)).b * 0.65 + texture(uBlock, vec3(q.zx / 8300.0, 0.77)).b * 0.35;
+    float field = texture(uBlock, vec3(q.xz / 21000.0, 0.31)).b * 0.65 + texture(uBlock, vec3(q.zx / 8300.0, 0.77)).b * 0.35 + ${LOOK.cover.toFixed(3)};
     float cover = smoothstep(0.48, 0.60, field) * 0.84;
     if (cover < 0.42) return 0.0; // a puff all on its own looks like a stone hung in the sky
     float tall = mix(0.34, 1.0, smoothstep(0.52, 0.66, field));
@@ -104,7 +105,7 @@ const cloudFragment = /* glsl */ `
         for (int k = 0; k < 5; k++, s *= 1.9) { vec3 q = p + uSunDir * s; shade += density(q, h + uSunDir.y * s / (HIGH - LOW), k < 2) * s * 0.9; }
         float od = den * 0.045 * ds, sun = shade * 0.045;
         // Light goes on bouncing long after the straight beam has gone, which is why thick cloud is still bright.
-        vec3 lit = uSunCol * PI * (phase * exp(-sun) + soft * 0.55 * exp(-sun * 0.26) + 0.075 * exp(-sun * 0.07)) * (1.0 - 0.7 * exp(-den * 7.0 - 0.4) * step(mu, 0.6));
+        vec3 lit = uSunCol * ${LOOK.above.toFixed(2)} * PI * (phase * exp(-sun) + soft * 0.55 * exp(-sun * 0.26) + 0.075 * exp(-sun * 0.07)) * (1.0 - 0.7 * exp(-den * 7.0 - 0.4) * step(mu, 0.6));
         lit += uSkyCol * mix(vec3(0.42, 0.44, 0.46), vec3(0.95, 1.0, 1.08), smoothstep(0.0, 0.8, h)) * (0.65 + 0.35 * h);
         float take = 1.0 - exp(-od); col += through * take * lit; far += through * take * t; seen += through * take; through *= 1.0 - take;
         if (through < 0.01) break;
@@ -115,7 +116,7 @@ const cloudFragment = /* glsl */ `
     vec2 w = vec2(q.x * 0.8 + q.y * 0.6, (q.y * 0.8 - q.x * 0.6) * 0.28);
     float ice = texture(uBlock, vec3(w / 26.0, 0.1)).b * 0.6 + texture(uBlock, vec3(w / 9.0 + 0.4, 0.6)).b * 0.4;
     ice = smoothstep(0.50, 0.80, ice) * (0.4 + 0.9 * texture(uBlock, vec3(w.x / 1.7, w.y / 1.7, 0.4)).g) * 0.42 * smoothstep(0.03, 0.25, d.y);
-    vec3 iceCol = uSunCol * PI * (hg(dot(d, uSunDir), 0.72) * 0.5 + 0.07) + uSkyCol * 0.5;
+    vec3 iceCol = uSunCol * ${LOOK.above.toFixed(2)} * PI * (hg(dot(d, uSunDir), 0.72) * 0.5 + 0.07) + uSkyCol * 0.5;
     col += through * ice * iceCol; far += through * ice * up * 0.35; seen += through * ice; through *= 1.0 - ice;
     // Far clouds sink into the haze.
     if (seen > 0.0) { vec3 veil = texture2D(uAir, toMap(d)).rgb; float T = exp(-far / seen / 27000.0); col = col * T + veil * seen * (1.0 - T); }
@@ -130,8 +131,9 @@ const lookGLSL = /* glsl */ `
     vec2 m = toMap(d); vec4 c = mix(textureLod(uOld, m, 0.0), textureLod(uNew, m, 0.0), uMix);
     vec3 s = textureLod(uAir, m, 0.0).rgb;
     // The sun itself, half a degree across, and the glare any eye or lens spreads round it.
+    s = mix(s, vec3(dot(s, vec3(0.3, 0.6, 0.1))), ${LOOK.grey.toFixed(2)});
     float mu = dot(d, uSunDir);
-    s += vec3(1.0, 0.86, 0.6) * (smoothstep(0.999972, 0.999986, mu) * disc + 6.0 * exp(-(1.0 - mu) * 5200.0) + 0.9 * exp(-(1.0 - mu) * 1100.0) + 0.4 * exp(-(1.0 - mu) * 260.0));
+    s += ${rgb(LOOK.tint)} * (smoothstep(0.999972, 0.999986, mu) * disc + 6.0 * exp(-(1.0 - mu) * 5200.0) + 0.9 * exp(-(1.0 - mu) * 1100.0) + 0.4 * exp(-(1.0 - mu) * 260.0));
     s = s * c.a + c.rgb;
     return mix(s, vec3(0.05, 0.13, 0.15), smoothstep(0.0, -0.1, d.y));
   }`

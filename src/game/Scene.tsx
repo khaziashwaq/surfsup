@@ -14,6 +14,7 @@ import { makeComposer } from '../fx/post'
 import { Ocean, Whitewater } from '../ocean/OceanSurface'
 import { UnderwaterPass, submerged } from '../ocean/Underwater'
 import { setWind } from '../world/air'
+import { LOOK } from '../world/looks'
 import { SUN, SUN_COLOR, SUN_STRENGTH, shared } from '../world/light'
 import { makeNature, type NatureFiles } from '../world/nature'
 import { Sky } from '../world/sky'
@@ -101,7 +102,7 @@ function Lights({ session }: With) {
     if (playing) target.position.set(surf.x, surf.y + 0.6, surf.z)
     else target.position.copy(BEACH).setY(BEACH.y + 0.9)
     sun.current.position.copy(target.position).addScaledVector(SUN, 25)
-    bounce.current.intensity = 2.8
+    bounce.current.intensity = 2.8 * LOOK.fill
   }, Phase.light)
   return (
     <>
@@ -115,7 +116,7 @@ function Lights({ session }: With) {
       {/* Light thrown back off the bright sand and sea, like a photographer's reflector. */}
       <directionalLight ref={bounce} color="#fff2e2" position={[-0.45, 0.35, 1]} />
       {/* And up from below, under chins and arms. */}
-      <hemisphereLight args={['#000', '#d8c39c', 1.5]} />
+      <hemisphereLight args={['#000', '#d8c39c', 1.5 * LOOK.fill]} />
     </>
   )
 }
@@ -163,6 +164,7 @@ function SurferActor({ session, figure, data, skin }: With & { figure: THREE.Gro
   const { group, system: surfer } = useSystem((g) => new Surfer(g, figure, data, skin, quality.locks))
   const eye = useMemo(() => new THREE.Vector3(), [])
   useEffect(() => {
+    session.tumble.pose = surfer.held
     const quiet = session.input.onPress((p) => p === 'shaka' && surfer.throwShaka(session.time))
     const deaf = session.on((e) => e.type === 'rideEnd' && surfer.throwShaka(session.time + 0.35, 4))
     return () => (quiet(), deaf())
@@ -207,6 +209,7 @@ function Film({ session, works }: With & { works: Works }) {
     composer.setSize(size.width, size.height)
   }, [composer, dpr, size])
   const drip = useRef(0)
+  const eye = useState(() => new THREE.Vector3())[0]
   const sharp = useState(() => new Sharpness())[0]
   const best = Math.min(quality.dpr, Math.sqrt(quality.pixels / (size.width * size.height)))
   useEffect(() => setDpr(best * sharp.scale), [best, setDpr, sharp])
@@ -217,6 +220,9 @@ function Film({ session, works }: With & { works: Works }) {
     grade.uniforms.uDrip.value = submerged.value ? 0 : drip.current
     motion?.follow(session.playing ? session.surf : BEACH, session.real)
     grade.uniforms.uTime.value = session.time % 100
+    const { uFocus, uLens } = grade.uniforms
+    uLens.value.set(camera.near, camera.far, camera.aspect)
+    uFocus.value = camera.position.distanceTo(session.playing ? eye.set(session.surf.x, session.surf.y + 1, session.surf.z) : BEACH)
     composer.render()
   }, Phase.draw)
   return null

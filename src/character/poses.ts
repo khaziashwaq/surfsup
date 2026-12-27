@@ -15,19 +15,19 @@ export const SIT: Pose = {
 }
 
 export const PRONE: Pose = {
-  hips: [0, 0.19, -0.42], hipFront: [0, -1, 0.02], hipUp: [0, 0.06, 1],
+  hips: [0, 0.205, -0.36], hipFront: [0, -1, 0.05], hipUp: [0, 0.05, 1],
   chestFront: [0, -1, 0.55], chestUp: [0, 0.5, 1], look: [0, 0.0, 1],
   handL: { pos: [0.4, 0.05, 0.5], elbow: [0.6, 0.8, -0.2], fingers: [0, -0.4, 1], palm: [0, -1, -0.4], curl: FLAT },
   handR: { pos: [-0.4, 0.05, 0.5], elbow: [-0.6, 0.8, -0.2], fingers: [0, -0.4, 1], palm: [0, -1, -0.4], curl: FLAT },
-  footL: { pos: [0.1, 0.17, -1.31], knee: [0, -1, 0], toes: [0, -0.35, -1], sole: [0, -1, 0.3] },
-  footR: { pos: [-0.1, 0.17, -1.31], knee: [0, -1, 0], toes: [0, -0.35, -1], sole: [0, -1, 0.3] },
+  footL: { pos: [0.11, 0.215, -1.36], knee: [0, -1, 0], toes: [0, -0.35, -1], sole: [0, -1, 0.3] },
+  footR: { pos: [-0.11, 0.215, -1.36], knee: [0, -1, 0], toes: [0, -0.35, -1], sole: [0, -1, 0.3] },
   smile: 0,
 }
 
 // Hands planted, chest up, hips lifting.
 export const PUSH: Pose = {
   ...PRONE,
-  hips: [0, 0.42, -0.42], hipFront: [0, -1, 0.35], hipUp: [0, 0.3, 1],
+  hips: [0, 0.42, -0.36], hipFront: [0, -1, 0.35], hipUp: [0, 0.3, 1],
   chestFront: [0, -0.8, 0.8], chestUp: [0, 0.75, 0.8],
   handL: { pos: [0.23, 0.14, 0.12], elbow: [0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
   handR: { pos: [-0.23, 0.14, 0.12], elbow: [-0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
@@ -38,7 +38,7 @@ export const PUSH: Pose = {
 /** Duck diving: arms locked, one foot driving the tail down, the other leg trailing up behind. */
 export const DIVE: Pose = {
   ...PUSH,
-  hips: [0, 0.44, -0.42],
+  hips: [0, 0.44, -0.36],
   footL: { pos: [0.13, 0.66, -1.2], knee: [0.15, -1, 0.3], toes: [0, 0.1, -1], sole: [0, -1, 0.1] },
 }
 

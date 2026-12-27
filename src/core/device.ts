@@ -1,4 +1,4 @@
-const flags = new URLSearchParams(location.search)
+export const flags = new URLSearchParams(location.search)
 
 /** ?low is for machines without a real graphics card, ?full holds the picture at its best. */
 export const low = flags.has('low')

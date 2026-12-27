@@ -17,7 +17,8 @@ export class SprayMaker {
 
   event(e: SurfEvent, surf: SurfPhysics) {
     this.bubbles.event(e, surf)
-    if (e.type === 'wipeout') for (let i = 0; i < 500; i++) this.spray.emit(surf.x, surf.y + 0.2, surf.z, surf.vx * 0.4, 3, surf.vz * 0.5, 2.6)
+    // Hit by the wave, he is in the spray at once. Thrown off, he makes his own when he lands.
+    if (e.type === 'wipeout' && surf.fall === 'foam') for (let i = 0; i < 260; i++) this.spray.emit(surf.x, surf.y + 0.2, surf.z, surf.vx * 0.4, 3, surf.vz * 0.5, 2.6)
     if (e.type === 'dive') for (let i = 0; i < 70; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.5, 0.9, surf.vz * 0.5, 0.8)
   }
 
@@ -50,6 +51,16 @@ export class SprayMaker {
 
   /** Whatever breaks the surface while he is rolled about kicks up water. */
   private thrash(dt: number, surf: SurfPhysics, tumble: Tumble) {
+    // Each part that slaps down throws up a crown of its own, as big as it is and as hard as it hit.
+    for (const s of tumble.splashes) {
+      const n = Math.min(260, s.speed * s.speed * s.size * 95)
+      const top = surf.sea.height(s.x, s.z)
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2
+        const out = s.speed * (0.15 + 0.3 * Math.random())
+        this.spray.emit(s.x + Math.cos(a) * s.size * 1.4, top + 0.04, s.z + Math.sin(a) * s.size * 1.4, surf.vx * 0.3 + Math.cos(a) * out, s.speed * (0.3 + 0.75 * Math.random() ** 2), surf.vz * 0.3 + Math.sin(a) * out, 0.5)
+      }
+    }
     this.debt = Math.min(this.debt + dt * 130 * surf.sea.turbulence(surf.x, surf.z), 40)
     for (; this.debt > 1; this.debt--) {
       const { at } = Math.random() < 0.5 ? tumble.rider : tumble.board

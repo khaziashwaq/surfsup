@@ -54,6 +54,7 @@ export class SurfPhysics {
   trim = 0 // weight along the board while riding: +1 forward for speed, -1 back to stall
   arms = 1 // paddling energy
   dive = 0 // 0 on the surface, 1 at the bottom of a duck dive
+  fall: 'nose' | 'foam' | 'balance' = 'balance' // what threw him, the last time he fell
   under = 0 // how far below the surface that is, in metres
   bottom = 3 // how far below the surface the sand is
   steps = 0 // metres walked, for the legs
@@ -117,7 +118,8 @@ export class SurfPhysics {
     }
   }
 
-  private wipeout(message: string) {
+  private wipeout(message: string, fall: SurfPhysics['fall'] = 'foam') {
+    this.fall = fall
     const ride = this.mode === 'stand' ? this.ride : undefined
     this.setMode('wipeout')
     this.dive = this.diveTime = 0
@@ -327,10 +329,10 @@ export class SurfPhysics {
     // Lying down on a face this steep for long buries the nose.
     this.steepTimer = this.slope > 0.6 ? this.steepTimer + dt : 0
     if (this.steepTimer > 0.55) {
-      return this.wipeout(this.caught ? 'Nosedive! Pop up as soon as it lifts you.' : 'Nosedive! You were too slow. Start paddling sooner.')
+      return this.wipeout(this.caught ? 'Nosedive! Pop up as soon as it lifts you.' : 'Nosedive! You were too slow. Start paddling sooner.', 'nose')
     }
     if (input.pop && w.ahead < 16) {
-      if (!this.caught) return this.wipeout('Too early. Wait until the wave is carrying you.')
+      if (!this.caught) return this.wipeout('Too early. Wait until the wave is carrying you.', 'balance')
       this.ride = noRide()
       this.setMode('stand')
       this.caught = true
@@ -371,7 +373,7 @@ export class SurfPhysics {
     if (d < -6.5 && u < 3.2) return this.wipeout('The wave caught up with you. Stay ahead of the foam.')
     if (u < -0.9) return this.endRide('Kicked out over the back.')
     this.steepTimer = this.slope > 1.3 ? this.steepTimer + dt : 0
-    if (this.steepTimer > 1) return this.wipeout('Nosedive! Angle along the wave, not straight down.')
+    if (this.steepTimer > 1) return this.wipeout('Nosedive! Angle along the wave, not straight down.', 'nose')
     this.slowTimer = this.speed < 2.6 ? this.slowTimer + dt : 0
     if (this.slowTimer > 0.9) this.endRide('You ran out of wave. Stay close to the steep part.')
   }

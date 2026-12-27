@@ -2,11 +2,11 @@ import * as THREE from 'three'
 import { Rig, Springs, mix, type Pose, type V3 } from './rig'
 import { BARREL, DIVE, PRONE, PUSH, RIDE, SIT, STAND, TUCK, shaka, wadePose } from './poses'
 import { Hair, type Ball } from './hair'
-import { Leash, makeBoard } from './board'
+import { Leash, deckAt, makeBoard } from './board'
 import { shared } from '../world/light'
 import { clamp, damp, lerp, smoothstep } from '../core/math'
 import type { SurfPhysics } from '../surf/SurfPhysics'
-import type { Tumble } from '../surf/Tumble'
+import type { BodyPose, Tumble } from '../surf/Tumble'
 
 export type SurferData = {
   eyes: V3[]
@@ -59,6 +59,7 @@ export class Surfer {
   private afloat = 1 // whether the board floats beside him or is carried
   private pace = 0
   private sunk = 0
+  private onBoard = false
   private bank = 0
   private shakaUntil = 0
   private shakaFrom = -10
@@ -259,7 +260,9 @@ export class Surfer {
       this.root.updateMatrixWorld()
     }
     this.wasLoose = tumbling
+    this.onBoard = !tumbling && !wading && this.board.position.lengthSq() < 0.01
 
+    if (!tumbling) this.rig.letGo = Math.max(0, this.rig.letGo - dt / 1.1)
     // Legs soak up the wave: he sinks as it pushes and stretches as it falls away.
     if (dt > 0) {
       const up = clamp((surf.y - this.lastY) / dt, -4, 4)
@@ -297,7 +300,7 @@ export class Surfer {
       target = wadePose(-Math.max(0, surf.bottom), surf.steps, this.pace, this.afloat, time)
       ease = modeTime < 0.8 ? 6 : 14
     } else if (tumbling) {
-      target = this.flail(modeTime, time)
+      target = PRONE // where he will find himself next; until then the water decides
     } else {
       const sway = Math.sin(time * 1.6) * 0.03
       if (surf.spinning) this.stroke += dt * 9
@@ -348,7 +351,7 @@ export class Surfer {
       const h = s > 0 ? PRONE.handL : PRONE.handR
       return {
         ...h,
-        pos: [s * (0.36 + 0.07 * Math.max(0, d)), 0.12 + (d > 0 ? 0.24 : 0.3) * d, 0.32 + 0.44 * c] as V3,
+        pos: [s * (0.39 + 0.05 * Math.abs(d)), 0.12 + (d > 0 ? 0.24 : 0.3) * d, 0.32 + 0.44 * c] as V3,
         elbow: [s * 0.8, 1, -0.3] as V3,
         fingers: [0, -0.25 - 0.8 * Math.max(0, -d) + 0.2 * c, 0.4 + 0.6 * c] as V3,
         palm: [0, -0.8, -0.6] as V3,
@@ -363,26 +366,18 @@ export class Surfer {
     const { rider, board } = loose
     this.root.position.copy(rider.at)
     this.root.quaternion.identity()
-    this.figure.quaternion.copy(rider.rot)
-    // His pose is drawn around a point below his hips; the body turns about its middle.
-    this.figure.position.set(0, -0.3, 0).applyQuaternion(this.figure.quaternion)
+    this.figure.position.setScalar(0)
+    this.figure.quaternion.identity()
+    this.rig.drive((bone) => loose.where(bone).rot)
     this.board.position.copy(board.at).sub(this.root.position)
     this.board.quaternion.copy(board.rot)
     this.root.updateMatrixWorld(true)
   }
 
-  /** Arms and legs, while the body itself is thrown about by the water. */
-  private flail(t: number, time: number): Pose {
-    const f = (k: number, a: number) => Math.sin(time * k + a) * (1 - 0.6 * smoothstep(1, 2.4, t))
-    return {
-      ...RIDE,
-      hips: [0, 0.3, 0], chestUp: [f(5, 0) * 0.5, 1, f(4, 1) * 0.6],
-      handL: { ...RIDE.handL, pos: [0.5 + f(6, 0) * 0.15, 0.9 + f(7, 1) * 0.35, f(5, 2) * 0.3] },
-      handR: { ...RIDE.handR, pos: [-0.5 + f(6, 3) * 0.15, 0.9 + f(5, 4) * 0.35, f(7, 5) * 0.3] },
-      footL: { ...RIDE.footL, pos: [0.25, -0.3 + f(6, 2) * 0.2, 0.3 + f(5, 1) * 0.2] },
-      footR: { ...RIDE.footR, pos: [-0.2, -0.35 + f(5, 5) * 0.2, -0.3 + f(6, 4) * 0.2] },
-      smile: 0,
-    }
+  /** How he and the board are at this moment, for the physics to take over from. */
+  held = (): BodyPose => {
+    const turns = Object.fromEntries(Object.entries(this.bones).map(([n, b]) => [n, b.getWorldQuaternion(new THREE.Quaternion())]))
+    return { hips: this.bones.Hips.getWorldPosition(new THREE.Vector3()), turns, board: { at: this.board.getWorldPosition(new THREE.Vector3()), rot: this.board.getWorldQuaternion(new THREE.Quaternion()) } }
   }
 
   private finish(dt: number, time: number, velocity: THREE.Vector3, speed: number, air = BREEZE) {
@@ -391,7 +386,8 @@ export class Surfer {
       m.envMap = env // its own copy, so it can be dimmed
       m.needsUpdate = true
     }
-    this.rig.apply(this.pose)
+    this.rig.ground = this.onBoard ? deckAt : undefined
+    if (!this.wasLoose) this.rig.apply(this.pose)
     const b = Math.max(0, 1 - Math.abs(((time * 0.27 + 0.3 * Math.sin(time * 0.2)) % 1) - 0.5) * 30)
     for (const m of this.morphs) {
       m.morphTargetInfluences![0] = clamp(this.pose.smile, 0, 1)

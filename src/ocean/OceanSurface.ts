@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { FullQuad } from '../fx/FullQuad'
 import { shared } from '../world/light'
+import { LOOK, rgb } from '../world/looks'
 import { noiseMapGLSL } from '../world/noise'
 import type { OceanField } from './OceanField'
 import { noiseGLSL, sandGLSL } from './seabed'
@@ -135,6 +136,7 @@ const fragmentShader = /* glsl */ `
     vec4 c3 = texture2D(uChop1, mat2(0.28, 0.96, -0.96, 0.28) * sg * 0.83 + uTime * vec2(0.031, 0.017)), c4 = texture2D(uChop1, mat2(0.92, -0.39, 0.39, 0.92) * sg * 2.35 - uTime * vec2(0.05, 0.038));
     float fine = mix(0.30, 0.75, gust) * (1.0 + 0.5 * face);
     slope += (mat2(0.28, -0.96, 0.96, 0.28) * c3.yz * 0.62 + mat2(0.92, 0.39, -0.39, 0.92) * c4.yz * 0.42) * fine;
+    slope *= ${LOOK.chop.toFixed(2)};
     vec3 N = normalize(Ng - vec3(slope.x, 0.0, slope.y));
     // Detail lost to distance becomes roughness, so far water shimmers instead of flickering.
     float lost = max(c0.w - dot(c0.yz, c0.yz), 0.0) * 0.06 + max(c1.w - dot(c1.yz, c1.yz), 0.0) * 0.8 + (max(c3.w - dot(c3.yz, c3.yz), 0.0) * 0.38 + max(c4.w - dot(c4.yz, c4.yz), 0.0) * 0.18) * fine * fine;
@@ -152,21 +154,22 @@ const fragmentShader = /* glsl */ `
     // Looking down into the water: sand showing through, tinted by depth.
     float bed = sandHeight(vGrid), depth = max(vWorld.y - bed, 0.0);
     float path = depth * (1.0 + 0.8 / max(V.y + 0.25, 0.3));
-    vec3 absorb = vec3(0.62, 0.105, 0.085);
+    vec3 absorb = ${rgb(LOOK.loss)};
     float reef = smoothstep(0.52, 0.66, fbm(vGrid * 0.06 + 4.0)) * smoothstep(0.7, 2.0, depth);
     float ca = 1.0 - abs(vnoise(vGrid * 4.6 + uTime * 0.6 + c0.yz * 3.0) - vnoise(vGrid * 5.3 - uTime * 0.55 + 8.0));
     vec3 sand = mix(vec3(0.52, 0.43, 0.30), vec3(0.07, 0.085, 0.055), reef) * (0.75 + 0.5 * pow(ca, 5.0) * exp(-depth * 1.1));
     vec3 light = uSunCol * max(L.y, 0.0) * 0.9 + uSkyCol * 0.8;
     vec3 T = exp(-absorb * path);
-    vec3 body = vec3(0.007, 0.071, 0.112) * light * 0.9;
+    vec3 body = ${rgb(LOOK.deep)} * light * 0.9;
     vec3 inner = sand * light * T + body * (1.0 - T);
 
     // Sun coming through the wave from behind. The crest is thin and glows turquoise; the foot is deep and stays blue.
     float thick = mix(8.0, 0.35, smoothstep(0.10, 1.05, vRise)) * (1.0 - 0.6 * vLip);
     float through = pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 2.0) * smoothstep(0.05, 0.5, vRise);
-    vec3 glow = uSunCol * exp(-vec3(1.15, 0.24, 0.20) * thick) * vec3(0.10, 0.40, 0.56) * through * mix(0.46, 0.30, vLip);
+    vec3 glow = uSunCol * exp(-vec3(1.15, 0.24, 0.20) * thick) * ${rgb(LOOK.glow)} * through * mix(0.36, 0.26, vLip);
     // Uneven water bends the light into soft vertical bands.
-    if (through > 0.0) glow *= 0.55 + 0.5 * vnoise(vec2(vGrid.x * 1.3, vGrid.y * 0.5 + uTime * 0.3)) + 0.3 * vnoise(vec2(vGrid.x * 5.5, vGrid.y * 1.3 + uTime * 0.7)) + clamp(dot(slope, vec2(0.9, 1.3)), -0.40, 0.55);
+    float lens = dot(slope, vec2(1.5, 2.1)); lens = lens / (1.0 + abs(lens) * (lens < 0.0 ? 1.7 : 0.7));
+    if (through > 0.0) glow *= 0.62 + 0.5 * vnoise(vec2(vGrid.x * 1.3, vGrid.y * 0.5 + uTime * 0.3)) + 0.3 * vnoise(vec2(vGrid.x * 5.5, vGrid.y * 1.3 + uTime * 0.7)) + lens;
     inner = mix(inner, inner * 0.42, face * (1.0 - vLip)) + glow;
 
     // --- foam ---
@@ -213,6 +216,13 @@ const fragmentShader = /* glsl */ `
     vec2 f1 = fg * 0.21 + drift * 0.21;
     float t1 = texture2D(uFoamTex, f1).r, t2 = texture2D(uFoamTex, fg.yx * 0.53 + 0.37).r, t3 = texture2D(uFoamTex, fg * 1.37 + drift).r;
     float lace = t1 * 0.52 + t2 * 0.30 + t3 * 0.18;
+    // Old foam is not patches but a net: bubbles gather along the seams between the cells of rising water.
+    if (dist < 60.0) {
+      vec2 n = fg * vec2(1.0, 0.72) + vec2(t1, t2) * 0.55;
+      float net1 = abs(vnoise(n * 1.5) - vnoise(n * 1.5 + 17.3)), net2 = abs(vnoise(n * 4.1 + 5.0) - vnoise(n * 4.1 + 31.7));
+      float net = max(1.0 - net1 * 5.5, (1.0 - net2 * 5.0) * 0.72);
+      lace = mix(mix(lace, clamp(net, 0.0, 1.0) * 0.50 + lace * 0.52, 1.0 - smoothstep(35.0, 60.0, dist)), lace, smoothstep(0.55, 0.95, dens));
+    }
     float soft = mix(0.07, 0.42, smoothstep(10.0, 80.0, dist)), line = 1.0 - dens * 1.05;
     // How deep the froth is here: a film at its edges, thick in the middle.
     float froth = clamp((lace - line) / 0.42, 0.0, 1.0);

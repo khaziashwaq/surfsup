@@ -39,6 +39,7 @@ export class Session {
   private result: { card: Result; until: number } | undefined
   private toast = { text: '', until: 0 }
   private hudAt = 0
+  private smacked = 0
   private rides = 0
 
   constructor() {
@@ -110,6 +111,8 @@ export class Session {
     this.slow = lerp(this.slow, lifted ? 0.45 : 1, damp(lifted ? 10 : 6, this.real))
     this.dt = this.real * this.slow
 
+    const { splashes } = this.tumble ?? {}
+    if (splashes) splashes.length = 0
     const steps = Math.max(1, Math.round(this.dt / STEP))
     const step = this.dt / steps
     for (let i = 0; i < steps; i++) {
@@ -124,6 +127,12 @@ export class Session {
     }
     if (!this.playing) return
     this.sound?.update(surf)
+    // The hardest smack of the frame is the one you hear.
+    const smack = Math.max(0, ...(splashes ?? []).map((s) => s.speed * (0.4 + 6 * s.size)))
+    if (smack > 1.5 && this.time > this.smacked) {
+      this.smacked = this.time + 0.09
+      this.sound?.slap(clamp(smack / 7, 0.15, 1))
+    }
     if (this.time > this.hudAt) {
       this.hudAt = this.time + 0.1
       this.showHud()
@@ -136,8 +145,7 @@ export class Session {
       this.result = undefined
       this.sound?.slap(0.8)
     } else if (e.type === 'wipeout') {
-      this.sound?.crash(1)
-      this.sound?.slap(1)
+      this.sound?.crash(this.surf.fall === 'foam' ? 1 : 0.6)
       if (e.ride) this.keep(e.message, e.ride)
       else this.say(e.message)
     } else if (e.type === 'rideEnd') {

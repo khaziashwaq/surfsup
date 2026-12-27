@@ -32,7 +32,7 @@ React and React Three Fiber host the game, Zustand carries what the interface sh
 | Folder | What it does |
 |---|---|
 | `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU |
-| `src/surf` | `SurfPhysics` moves the board; `Tumble` is the rigid-body wipeout |
+| `src/surf` | `SurfPhysics` moves the board; `Tumble` is the wipeout: a body of sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles, thrown about by the sea |
 | `src/character` | The surfer: rig, poses, hair, board, leash |
 | `src/camera` | Follow camera, mouse look, title shot |
 | `src/world` | Sky, sun, land, and `destinations.ts`, which describes each surf spot |
@@ -49,6 +49,8 @@ The wave's shape lives in two places, `OceanField.ts` and `wavesGLSL.ts`. Change
 Motion is kept even by `src/core/pace.ts`: it smooths the frame times the browser reports, and lowers the resolution within a second when a machine cannot keep up.
 
 Picture quality drops by itself on slow machines. Add `?full` to the address to lock it at best, or `?low` for the lightest version.
+
+Ten looks can be tried on with `?look=1` to `?look=10`. Each is one entry in `src/world/looks.ts`: sun, sky, water colour, lens and film. The shadows on the far hills are baked for the default sun; run `tools/build-land.mjs` with the new sun once a look is chosen.
 In the browser console, `game` is the running session and `stage` the scene.
 
 The sky is worked out, not photographed. `src/world/sky.ts` marches sunlight through air, haze and ozone, then through a layer of drifting cumulus,
