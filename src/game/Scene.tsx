@@ -5,50 +5,54 @@ import { useGLTF } from '@react-three/drei'
 import { titleShot } from '../camera/titleShot'
 import { Surfer, type SurferData } from '../character/Surfer'
 import { full, low, quality } from '../core/device'
-import { damp, lerp, smoothstep } from '../core/math'
+import { damp, lerp } from '../core/math'
 import { Sharpness } from '../core/pace'
 import { useGame } from '../core/store'
 import { SprayMaker } from '../fx/SprayMaker'
 import { makeComposer } from '../fx/post'
 import { Ocean, Whitewater } from '../ocean/OceanSurface'
+import { UnderwaterPass, submerged } from '../ocean/Underwater'
 import { setWind } from '../world/air'
-import { SUN, SUN_COLOR, SUN_STRENGTH } from '../world/light'
+import { SUN, SUN_COLOR, SUN_STRENGTH, shared } from '../world/light'
 import { makeNature, type NatureFiles } from '../world/nature'
-import { makeSky } from '../world/sky'
+import { Sky } from '../world/sky'
 import { landHeight, landReady } from '../world/terrain'
 import { Phase } from './frame'
 import type { Session } from './Session'
 
 type With = { session: Session }
+/** Systems that others further down need. */
+type Works = { sky?: Sky; ocean?: Ocean; water?: UnderwaterPass }
 const file = (name: string) => import.meta.env.BASE_URL + name
 
 /** Where he stands on the title screen. */
 const BEACH = new THREE.Vector3(0.5, landHeight(0.5, 109.5), 109.5)
 
-const PHOTOS = ['sky.webp', 'foam.webp', 'skin.jpg'].map(file)
+const PHOTOS = ['foam.webp', 'skin.jpg'].map(file)
 
 const GROUND = ['sand.jpg', 'sand-wet.jpg', 'land-light.webp', 'canopy.webp', 'canopy-tone.webp', 'cliff.webp', 'ledges.webp', 'creeper.webp', 'trees.webp', 'trees-tilt.webp', 'bark.webp'].map(file)
 const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb'].map(file)
 
 /** Loads everything first, so that nothing below is ever built twice. */
 export function Scene({ session, ready }: With & { ready: Promise<void> }) {
-  const [skyPhoto, foam, skin] = useLoader(THREE.TextureLoader, PHOTOS)
+  const [foam, skin] = useLoader(THREE.TextureLoader, PHOTOS)
   const [sand, wet, light, canopy, tone, cliff, ledges, creeper, trees, tilt, bark] = useLoader(THREE.TextureLoader, GROUND)
   const [rocks, ...wood] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
   const figure = useGLTF(file('surfer.glb'), false, false)
   const data = JSON.parse(useLoader(THREE.FileLoader, file('surfer.json')) as string) as SurferData
+  const [works] = useState<Works>({})
   use(ready)
   use(landReady)
   return (
     <>
       <Clock session={session} />
-      <Camera session={session} />
+      <Camera session={session} works={works} />
       <Lights session={session} />
-      <Sea session={session} photo={skyPhoto} foam={foam} />
-      <Land ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={wood} />
+      <Sea session={session} foam={foam} works={works} />
+      <Land session={session} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={wood} />
       <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={skin} />
       <SprayFx session={session} />
-      <Film session={session} />
+      <Film session={session} works={works} />
     </>
   )
 }
@@ -70,7 +74,7 @@ function Clock({ session }: With) {
   return null
 }
 
-function Camera({ session }: With) {
+function Camera({ session, works }: With & { works: Works }) {
   const canvas = useThree((s) => s.gl.domElement)
   useEffect(() => session.input.watch(canvas), [session, canvas])
   useFrame(({ camera }) => {
@@ -78,6 +82,9 @@ function Camera({ session }: With) {
     const lens = camera as THREE.PerspectiveCamera
     if (session.playing) session.follow.update(lens, session.real, session.time, session.surf, mouse)
     else titleShot(lens, session.time, BEACH)
+    lens.updateMatrixWorld()
+    const { surf, tumble } = session
+    works.water?.watch((x, z) => session.sea.height(x, z), surf.mode === 'wipeout' ? tumble.rider.at.y + 0.1 : surf.y + 0.45)
   }, Phase.camera)
   return null
 }
@@ -111,16 +118,18 @@ function Lights({ session }: With) {
   )
 }
 
-function Sea({ session, photo, foam }: With & { photo: THREE.Texture; foam: THREE.Texture }) {
+function Sea({ session, foam, works }: With & { works: Works; foam: THREE.Texture }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const { group, system: ocean } = useSystem((g) => {
-    const sky = makeSky(gl, scene, photo, quality.sky)
-    const ocean = new Ocean(g, session.sea, sky, foam, quality.ocean)
+    works.sky = new Sky(gl, scene, quality.sky)
+    const ocean = new Ocean(g, session.sea, shared.uSky.value!, foam, quality.ocean)
+    works.ocean = ocean
     new Whitewater(g, ocean.waves, quality.puffs)
     return ocean
   })
   const focus = useRef(0)
+  useFrame(() => works.sky!.update(session.time), Phase.light)
   useFrame(() => {
     const { surf, playing, real } = session
     const { wave: w, mode } = surf
@@ -130,7 +139,7 @@ function Sea({ session, photo, foam }: With & { photo: THREE.Texture; foam: THRE
     const centre = playing ? surf : { x: BEACH.x, z: 92 }
     ocean.update(gl, session.dt, session.time, { x: centre.x, z: focus.current }, {
       x: centre.x, z: centre.z, heading: surf.heading,
-      visible: playing && mode !== 'wipeout' ? 1 - surf.dive : 0,
+      visible: playing && mode !== 'wipeout' && mode !== 'wade' ? 1 - surf.dive : 0,
       trail: playing && mode === 'stand' ? 0.7 + 0.3 * Math.abs(surf.turn) : 0,
       splash: playing && mode === 'wipeout' ? Math.max(0, 0.9 - surf.modeTime) : 0,
     })
@@ -138,9 +147,13 @@ function Sea({ session, photo, foam }: With & { photo: THREE.Texture; foam: THRE
   return <primitive object={group} />
 }
 
-function Land(files: NatureFiles) {
+function Land({ session, ...files }: With & NatureFiles) {
   const gl = useThree((s) => s.gl)
-  const { group } = useSystem((g) => makeNature(gl, g, files, quality))
+  const { group, system: reef } = useSystem((g) => makeNature(gl, g, files, quality))
+  useEffect(() => session.on((e) => {
+    if (e.type === 'dive' || e.type === 'wipeout') reef.visit(session.surf.x, session.surf.z, session.surf.heading, session.time)
+  }), [session, reef])
+  useFrame(() => reef.update(session.time, submerged.value > 0), Phase.effects)
   return <primitive object={group} />
 }
 
@@ -165,36 +178,40 @@ function SprayFx({ session }: With) {
   const { group, system: spray } = useSystem((g) => new SprayMaker(g))
   useEffect(() => session.on((e) => spray.event(e, session.surf)), [session, spray])
   useFrame(() => {
-    if (session.playing) spray.update(session.dt, session.surf, session.tumble)
+    if (session.playing) spray.update(session.dt, session.time, session.surf, session.tumble, submerged.value > 0)
   }, Phase.effects)
   return <primitive object={group} />
 }
 
 /** Draws the finished picture, and lowers its resolution when the machine cannot keep up. */
-function Film({ session }: With) {
+function Film({ session, works }: With & { works: Works }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
-  const camera = useThree((s) => s.camera)
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera
   const size = useThree((s) => s.size)
   const dpr = useThree((s) => s.viewport.dpr)
   const setDpr = useThree((s) => s.setDpr)
-  const [{ composer, grade }] = useState(() => {
+  const [{ composer, grade, motion }] = useState(() => {
     gl.info.autoReset = false // one frame is many passes; Clock starts the count
     Object.assign(globalThis, { stage: { gl, scene, camera } }) // for the console, like `game`
-    return makeComposer(gl, scene, camera, quality.samples)
+    const ocean = works.ocean!
+    const water = works.water = new UnderwaterPass(camera, ocean.waves, ocean.foamPatch, quality.shafts)
+    return makeComposer(gl, scene, camera, quality.samples, water, quality.blur)
   })
   useEffect(() => {
     composer.setPixelRatio(dpr)
     composer.setSize(size.width, size.height)
   }, [composer, dpr, size])
+  const drip = useRef(0)
   const sharp = useState(() => new Sharpness())[0]
   const best = Math.min(quality.dpr, Math.sqrt(quality.pixels / (size.width * size.height)))
   useEffect(() => setDpr(best * sharp.scale), [best, setDpr, sharp])
   useFrame((_, delta) => {
     if (!low && !full && !document.hidden && sharp.frame(delta)) setDpr(best * sharp.scale)
-    const { surf, playing } = session
-    const t = surf.modeTime
-    grade.uniforms.uDunk.value = playing && surf.mode === 'wipeout' ? smoothstep(0.25, 0.5, t) * (1 - smoothstep(1.0, 1.7, t)) : 0
+    if (submerged.value) drip.current = 1
+    else drip.current = Math.max(0, drip.current - session.real / 1.7)
+    grade.uniforms.uDrip.value = submerged.value ? 0 : drip.current
+    motion?.follow(session.playing ? session.surf : BEACH, session.real)
     grade.uniforms.uTime.value = session.time % 100
     composer.render()
   }, Phase.draw)

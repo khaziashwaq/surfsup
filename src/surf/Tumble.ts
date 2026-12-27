@@ -115,7 +115,7 @@ export class Tumble implements LooseBodies {
     this.world.step()
     const at = this.floats[0].body.translation()
     const nose = rotate({ x: 0, y: 0, z: 1 }, this.floats[1].body.rotation())
-    return { x: at.x, z: at.z, heading: Math.atan2(nose.x, nose.z) }
+    return { x: at.x, y: at.y, z: at.z, heading: Math.atan2(nose.x, nose.z) }
   }
 
   /** Where things are, for whoever draws them. */

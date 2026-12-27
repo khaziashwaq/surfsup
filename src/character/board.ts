@@ -161,14 +161,14 @@ export class Leash {
     this.mesh.frustumCulled = false
   }
 
-  update(root: THREE.Object3D, board: THREE.Object3D, foot: THREE.Object3D, time: number, loose: boolean) {
+  update(root: THREE.Object3D, board: THREE.Object3D, foot: THREE.Object3D, time: number, loose: boolean, under: number) {
     this.mesh.visible = true
     const { a, b, at, dir, u, v } = this
     root.worldToLocal(a.setFromMatrixPosition(foot.matrixWorld))
     a.y += 0.06
     a.z -= 0.04
     root.worldToLocal(board.localToWorld(b.copy(PLUG)))
-    const slack = Math.max(0.15, 2.1 - a.distanceTo(b)) * (loose ? 0.15 : 0.5)
+    const slack = Math.max(0.15, 2.1 - a.distanceTo(b)) * (loose ? 0.15 : 0.5 - 0.36 * under)
     const n = at.length
     for (let i = 0; i < n; i++) {
       const t = i / (n - 1)
@@ -179,7 +179,7 @@ export class Leash {
       p.x += Math.sin(t * 7 + time * 3.1) * 0.05 * bow + 0.1 * bow
       p.y += Math.sin(t * 11 - time * 5) * 0.012 * bow - bow * (loose ? 0.05 : 0.16)
       // Lie on the deck, not through it; float where there is no board.
-      if (!loose) p.y = Math.max(p.y, p.z > -1.24 && Math.abs(p.x) < 0.26 && a.y > 0 ? DECK + 0.02 : a.y > 0 ? 0.015 : -1)
+      if (!loose && under < 0.5) p.y = Math.max(p.y, p.z > -1.24 && Math.abs(p.x) < 0.26 && a.y > 0 ? DECK + 0.02 : a.y > 0 ? 0.015 : -1)
     }
     const pos = this.mesh.geometry.attributes.position as THREE.BufferAttribute
     const nor = this.mesh.geometry.attributes.normal as THREE.BufferAttribute

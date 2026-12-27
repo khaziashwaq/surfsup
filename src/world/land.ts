@@ -50,7 +50,7 @@ function ground(detail: number) {
       // Tree tops give the far ridges a rough edge.
       const rough = smoothstep(12, 40, y) * smoothstep(300, 600, Math.hypot(x, z)) * 5 * (noise(x * 0.17, z * 0.17) - 0.4)
       at.set([x, y + rough, z], k * 3)
-      show[k] = y > -2.5 && (z < 215 || inSight(x, z)) ? 1 : 0
+      show[k] = (y > -2.5 || Math.abs(x) < 300) && (z < 215 || inSight(x, z)) ? 1 : 0
     }
   }
   const index: number[] = []
@@ -116,7 +116,7 @@ const fragmentShader = /* glsl */ `
       float patchy = smoothstep(0.35, 0.65, fbm(q * 0.22 + 5.0)), fine = fbm(q * 0.9);
       // The last wave up the beach left it dark and shining; higher up it dries in patches.
       float reach = vW.y + (fine - 0.5) * 0.14 - 0.13 * sin(uClock * 0.62 + sin(q.x * 0.045) * 2.2 + sin(q.x * 0.16) * 0.5) * 0.6;
-      float gloss = 1.0 - smoothstep(0.10, 0.30, reach), damp = 1.0 - smoothstep(0.25, 0.85, reach + (patchy - 0.5) * 0.2);
+      float gloss = (1.0 - smoothstep(0.10, 0.30, reach)) * smoothstep(-0.5, -0.2, vW.y), damp = 1.0 - smoothstep(0.25, 0.85, reach + (patchy - 0.5) * 0.2);
       vec2 tilt = (s1.xy - 0.5) * mix(0.7, 1.7, patchy) + ((s2.xy - 0.5) * TURN) * 1.5;
       // Wind combs dry sand into long low ripples, seen best where the sun rakes across it.
       float ripple = sin(dot(q, vec2(1.9, 7.4)) + 3.0 * fine + 2.0 * mid) * smoothstep(1.9, 2.6, vW.y);
@@ -128,6 +128,13 @@ const fragmentShader = /* glsl */ `
       float grain = mix(0.5, s1.b * 0.6 + s2.b * 0.4, 0.4 + 0.6 * near);
       vec3 dry = mix(vec3(0.47, 0.355, 0.225), vec3(0.62, 0.50, 0.345), 0.35 + 0.65 * big) * (0.60 + 0.28 * fine + 0.52 * grain) * (0.86 + 0.28 * h0);
       vec3 sand = dry * mix(vec3(1.0), vec3(0.45, 0.42, 0.40), damp);
+      if (vW.y < -0.3) {
+        // Under the sea: waves comb the sand into ridges, with weed and coral rubble in patches.
+        float down = smoothstep(-0.3, -0.9, vW.y), ridge = sin(q.y * 9.0 + 2.6 * sin(q.x * 0.7 + 3.0 * h0) + 5.0 * mid);
+        n = normalize(n - vec3(0.0, 0.0, ridge * 0.34 * down * (1.0 - smoothstep(6.0, 22.0, dist))));
+        float rubble = smoothstep(0.50, 0.62, fbm(q * 0.16 + 21.0)) * down, knob = fbm(q * 2.4);
+        sand = mix(vec3(0.58, 0.52, 0.40) * (0.72 + 0.4 * fine) * (0.93 + 0.07 * ridge * down), mix(vec3(0.085, 0.095, 0.055), vec3(0.24, 0.17, 0.13), smoothstep(0.4, 0.7, knob)) * (0.5 + knob), rubble * smoothstep(0.32, 0.5, knob + rubble * 0.25));
+      }
       // Seaweed, sticks and broken shell in a wandering line where the tide turned, and a fainter one from last week.
       float tide = vW.y + (vnoise(vec2(q.x * 0.09, 2.0)) - 0.5) * 0.5 + (vnoise(vec2(q.x * 0.6, 5.0)) - 0.5) * 0.12, bits = fbm(q * 7.0 + 4.0 * mid);
       float line = (1.0 - smoothstep(0.02, 0.12, abs(tide - 1.02))) * smoothstep(0.52, 0.60, bits) + (1.0 - smoothstep(0.02, 0.22, abs(tide - 1.72))) * smoothstep(0.58, 0.66, bits) * 0.6;

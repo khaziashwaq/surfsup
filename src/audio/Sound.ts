@@ -71,7 +71,7 @@ export class Sound {
     this.roar.gain.setTargetAtTime(0.1 + near * (0.35 + 0.5 * pocket), t, 0.15)
     this.wind.gain.setTargetAtTime(riding ? clamp((surf.speed - 3) * 0.03, 0, 0.2) : 0.008, t, 0.12)
     // The world goes quiet as the wave lifts you, then opens up as you stand.
-    this.filter.frequency.setTargetAtTime(lifted || surf.mode === 'wipeout' || surf.dive > 0.3 ? 260 : surf.inBarrel ? 1100 : 9000, t, lifted ? 0.08 : 0.15)
+    this.filter.frequency.setTargetAtTime(lifted || surf.under > 0.4 ? 260 : surf.inBarrel ? 1100 : 9000, t, lifted ? 0.08 : 0.15)
     this.music.gain.setTargetAtTime(riding ? 0.16 : 0, t, riding ? 0.1 : 0.4)
 
     if (!riding) {

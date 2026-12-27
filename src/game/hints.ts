@@ -21,10 +21,14 @@ export function hintFor(surf: SurfPhysics, rides: number): { hint: string; urgen
   if (mode === 'done' || mode === 'wipeout') return say('')
   if (surf.caught) return say(`${key.pop}!`, true)
 
+  if (mode === 'wade') return say(facing < -0.2 ? `Hold ${key.paddle} to wade back out` : `${press} ${key.turn} to face the sea`)
+
+  if (surf.dive) return say('')
+
   const gap = w ? w.ahead : 99
   const broken = !!w && w.face < -1.5
   if (facing < -0.2) {
-    if (broken && gap > 0 && gap < 16 && !surf.dive) return say(gap < 4 ? `${key.dive}!` : `White water. ${press} ${key.dive} to dive under it`, gap < 4)
+    if (broken && gap > 0 && gap < 16) return say(gap < 4 ? `${key.dive}!` : `White water. ${press} ${key.dive} to dive under it`, gap < 4)
     if (surf.z > 22) return say(`Hold ${key.paddle} to paddle back out`)
     if (w && !broken && gap > 10 && gap < 60) return say(`A wave! ${press} ${key.turn} to face the beach`)
     return say(learning ? 'Watch the horizon for a wave' : '')

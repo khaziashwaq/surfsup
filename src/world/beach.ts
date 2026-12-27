@@ -5,10 +5,10 @@ import { airGLSL, outdoors } from './air'
 import { noiseMapGLSL } from './noise'
 import { GRID, hash, landHeight, noise } from './terrain'
 
-type Spot = { x: number; z: number; size: number; turn: number; y?: number; tip?: number }
+export type Spot = { x: number; z: number; size: number; turn: number; y?: number; tip?: number }
 
 /** Scanned things lying about: lit by the scene, darkened by the hills' shadow, soaked below the splash line, seen through the same air. */
-function outside(from: THREE.Material, light: THREE.Texture, tint: string, wetTo: number, grey: number) {
+export function outside(from: THREE.Material, light: THREE.Texture, tint: string, wetTo: number, grey: number) {
   const mat = (from as THREE.MeshStandardMaterial).clone()
   mat.color.set(tint)
   mat.onBeforeCompile = (s) => {
@@ -27,7 +27,7 @@ function outside(from: THREE.Material, light: THREE.Texture, tint: string, wetTo
   return mat
 }
 
-function scatter(scene: THREE.Object3D, shapes: THREE.Mesh[], spots: Spot[], material: (from: THREE.Material) => THREE.Material) {
+export function scatter(scene: THREE.Object3D, shapes: THREE.Mesh[], spots: Spot[], material: (from: THREE.Material) => THREE.Material) {
   const m = new THREE.Matrix4()
   return shapes.flatMap((shape, k) => {
     const mine = spots.filter((_, i) => i % shapes.length === k)
@@ -56,7 +56,7 @@ function scatter(scene: THREE.Object3D, shapes: THREE.Mesh[], spots: Spot[], mat
   })
 }
 
-const meshes = (g: THREE.Object3D) => {
+export const meshes = (g: THREE.Object3D) => {
   const out: THREE.Mesh[] = []
   g.traverse((o) => (o as THREE.Mesh).isMesh && out.push(o as THREE.Mesh))
   return out

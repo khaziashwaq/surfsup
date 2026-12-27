@@ -31,8 +31,15 @@ export const PUSH: Pose = {
   chestFront: [0, -0.8, 0.8], chestUp: [0, 0.75, 0.8],
   handL: { pos: [0.23, 0.14, 0.12], elbow: [0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
   handR: { pos: [-0.23, 0.14, 0.12], elbow: [-0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
-  footL: { pos: [0.1, 0.2, -1.12], knee: [0, -1, 0.4], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
-  footR: { pos: [-0.1, 0.2, -1.12], knee: [0, -1, 0.4], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
+  footL: { pos: [0.1, 0.2, -1.25], knee: [0, -1, 0.4], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
+  footR: { pos: [-0.1, 0.2, -1.25], knee: [0, -1, 0.4], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
+}
+
+/** Duck diving: arms locked, one foot driving the tail down, the other leg trailing up behind. */
+export const DIVE: Pose = {
+  ...PUSH,
+  hips: [0, 0.44, -0.42],
+  footL: { pos: [0.13, 0.66, -1.2], knee: [0.15, -1, 0.3], toes: [0, 0.1, -1], sole: [0, -1, 0.1] },
 }
 
 // Front foot sweeps through between the hands.
@@ -72,6 +79,43 @@ export const STAND: Pose = {
   footL: { pos: [0.15, 0.085, 0.04], knee: [0.25, 0, 1], toes: [0.35, 0, 1], sole: [0, 1, 0] },
   footR: { pos: [-0.11, 0.085, -0.04], knee: [-0.15, 0, 1], toes: [-0.28, 0, 1], sole: [0, 1, 0] },
   smile: 0,
+}
+
+/**
+ * On foot, seen from the water's surface: `bed` is where the sand is. Holds the board under one arm,
+ * or by its rail where it is deep enough to float.
+ */
+export function wadePose(bed: number, steps: number, pace: number, float: number, time: number): Pose {
+  const a = (steps / 1.45) * Math.PI * 2 // two steps to a stride
+  const deep = Math.min(1, -bed)
+  const foot = (s: 1 | -1) => {
+    const p = a + (s > 0 ? 0 : Math.PI)
+    const up = Math.max(0, Math.sin(p)) * pace
+    // On the sand the foot goes back as fast as he goes forward; in the air it swings through, knee high in deeper water.
+    return {
+      pos: [s * 0.12, bed + 0.085 + up * (0.13 + 0.16 * deep), 0.02 - Math.cos(p) * 0.34 * pace] as V3,
+      knee: [s * 0.18, 0, 1] as V3, toes: [s * 0.2, -0.75 * up * Math.max(0, Math.cos(p)) - 0.05, 1] as V3, sole: [0, 1, 0.3 * up] as V3,
+    }
+  }
+  const roll = Math.sin(a) * pace
+  const breath = Math.sin(time * 1.5) * (1 - pace)
+  const lean = pace * (0.05 + 0.16 * deep)
+  const y = bed + 0.955 + 0.022 * Math.cos(2 * a) * pace + breath * 0.002
+  return {
+    hips: [roll * -0.02, y, 0], hipFront: [roll * 0.12, 0, 1], hipUp: [roll * 0.04, 1, lean * 0.6],
+    chestFront: [-roll * 0.14 + 0.05, -lean * 0.8, 1], chestUp: [0.03, 1, lean - breath * 0.01], look: [0, 0.02 - lean * 0.3, 1],
+    // The free arm swings, and is held clear of the water when it is deep.
+    handL: {
+      pos: [0.33 + 0.12 * deep, y - 0.10 + 0.34 * deep, 0.10 - Math.cos(a) * -0.24 * pace], elbow: [0.6, -0.1, -1],
+      fingers: [0.1, -1 + 0.9 * deep, 0.3 + 0.7 * deep], palm: [-1 + 0.8 * deep, -deep, 0], curl: LOOSE,
+    },
+    handR: mix(
+      { pos: [-0.36, y - 0.20, 0.06], elbow: [-1, 0.1, -0.6], fingers: [0.45, -1, 0.1], palm: [1, 0.35, 0], curl: [0.5, 0.7, 0.7, 0.7, 0.7] } as Hand,
+      { pos: [-0.44, 0.14, 0.22], elbow: [-0.8, 0.5, -0.8], fingers: [-0.3, -0.35, 1], palm: [0, -1, -0.2], curl: LOOSE } as Hand,
+      float,
+    ),
+    footL: foot(1), footR: foot(-1), smile: 0.1,
+  }
 }
 
 /** A shaka, wrist rocking, thrown with one hand from any pose. `toward` is where the viewer is. */

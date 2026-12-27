@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Rig, Springs, mix, type Pose, type V3 } from './rig'
-import { BARREL, PRONE, PUSH, RIDE, SIT, STAND, TUCK, shaka } from './poses'
+import { BARREL, DIVE, PRONE, PUSH, RIDE, SIT, STAND, TUCK, shaka, wadePose } from './poses'
 import { Hair, type Ball } from './hair'
 import { Leash, makeBoard } from './board'
 import { shared } from '../world/light'
@@ -21,6 +21,11 @@ const POP_TIME = 0.62
 const SHAKA_TIME = 2.6
 const BREEZE = new THREE.Vector3(1.1, 0.1, -2.6) // light offshore wind
 const ASHORE = new THREE.Vector3(-1.3, 0.1, 1.1) // on the sand it comes round the side of the face
+
+const UP = new THREE.Vector3(0, 1, 0)
+const LEVEL = new THREE.Quaternion()
+const SPOT = new THREE.Vector3()
+const TURN = new THREE.Quaternion()
 
 export class Surfer {
   readonly root = new THREE.Group() // on the water, aligned to the board
@@ -46,6 +51,10 @@ export class Surfer {
   private load = 0 // how hard the wave is pushing up through his legs
   private pose: Pose = SIT
   private stroke = 0
+  private afoot = 0 // 1 when he is walking, 0 on the board
+  private afloat = 1 // whether the board floats beside him or is carried
+  private pace = 0
+  private sunk = 0
   private bank = 0
   private shakaUntil = 0
   private shakaFrom = -10
@@ -177,7 +186,7 @@ export class Surfer {
     if (time % 9 > 2.2 && time % 9 < 2.3) this.throwShaka(time, 3)
     p = this.withShaka(p, time, eye, 'L', [0.36, 1.4, 0.3])
     this.pose = p
-    this.wet = 0
+    this.wet = 0.45 // straight out of the water
     this.leash.mesh.visible = false
     this.finish(dt, time, new THREE.Vector3(), 0, ASHORE)
   }
@@ -187,6 +196,10 @@ export class Surfer {
     const tumbling = mode === 'wipeout'
     const prone = mode === 'prone'
     const standing = mode === 'stand' || mode === 'done'
+    const wading = mode === 'wade'
+    this.afoot = lerp(this.afoot, wading ? 1 : 0, damp(5, dt))
+    this.afloat = lerp(this.afloat, smoothstep(0.32, 0.46, surf.bottom), damp(4, dt))
+    this.pace = lerp(this.pace, wading ? smoothstep(0.1, 1, surf.speed) : 0, damp(6, dt))
     if (this.posed) {
       // Straight from the beach into the water.
       for (const o of [this.figure, this.board]) o.position.setScalar(0), o.quaternion.identity()
@@ -194,12 +207,13 @@ export class Surfer {
       this.shakaUntil = 0
     }
 
+    this.sunk = tumbling ? smoothstep(0, 0.4, surf.sea.height(loose.rider.at.x, loose.rider.at.z) - loose.rider.at.y - 0.4) : smoothstep(0.2, 0.6, surf.under)
     if (tumbling) this.follow(loose)
     else {
       // Lie the board on the water, facing where it is heading.
       const e = 0.55
       const h = (x: number, z: number) => surf.sea.height(surf.x + x, surf.z + z)
-      const normal = new THREE.Vector3(h(-e, 0) - h(e, 0), 2 * e, h(0, -e) - h(0, e)).normalize()
+      const normal = new THREE.Vector3(h(-e, 0) - h(e, 0), 2 * e, h(0, -e) - h(0, e)).normalize().lerp(UP, this.afoot).normalize()
       const forward = new THREE.Vector3(Math.sin(surf.heading), 0, Math.cos(surf.heading))
       const left = new THREE.Vector3().crossVectors(normal, forward).normalize()
       forward.crossVectors(left, normal)
@@ -209,7 +223,7 @@ export class Surfer {
       // Nose up at speed or sitting; nose down going under in a duck dive, then up again.
       this.dip = lerp(this.dip, clamp((this.lastDive - surf.dive) / Math.max(dt, 0.008), -1.5, 1.5), damp(6, dt))
       this.lastDive = surf.dive
-      const pitch = standing ? -0.07 + 0.07 * surf.trim : prone ? -0.03 - 0.4 * this.dip : -0.15 + 0.02 * Math.sin(time * 1.3)
+      const pitch = standing ? -0.07 + 0.07 * surf.trim : prone ? -0.03 - 0.4 * this.dip : wading ? 0 : -0.15 + 0.02 * Math.sin(time * 1.3)
       q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch))
       const bob = mode === 'sit' || prone ? Math.sin(time * 1.6) * 0.012 : 0
       if (this.wasLoose) {
@@ -223,10 +237,20 @@ export class Surfer {
         parts.forEach((o, i) => held[i].premultiply(inv).decompose(o.position, o.quaternion, new THREE.Vector3()))
       }
       this.root.quaternion.slerp(q, damp(13, dt))
-      this.root.position.set(surf.x, surf.y - (standing ? 0.02 : mode === 'sit' ? 0.015 : 0.035) + bob, surf.z)
-      for (const o of [this.figure, this.board]) {
-        o.position.multiplyScalar(1 - damp(4.5, dt))
-        o.quaternion.slerp(new THREE.Quaternion(), damp(4.5, dt))
+      this.root.position.set(surf.x, surf.y - (standing || wading ? 0.02 : mode === 'sit' ? 0.015 : 0.035) + bob, surf.z)
+      const ease = damp(4.5, dt)
+      this.figure.position.multiplyScalar(1 - ease)
+      this.figure.quaternion.slerp(LEVEL, ease)
+      if (wading) {
+        // Under his arm, deck to his side; or flat on the water beside him.
+        const step = Math.sin((surf.steps / 1.45) * Math.PI * 4) * 0.015 * this.pace
+        SPOT.set(lerp(-0.285, -0.56, this.afloat), lerp(1.03 - Math.max(0, surf.bottom) + step, 0.02, this.afloat), lerp(0.12, 0.3, this.afloat))
+        TURN.setFromEuler(new THREE.Euler(lerp(-0.07, -0.02, this.afloat), 0, lerp(1.5, 0.03 * Math.sin(time * 1.7), this.afloat)))
+        this.board.position.lerp(SPOT, ease)
+        this.board.quaternion.slerp(TURN, ease)
+      } else {
+        this.board.position.multiplyScalar(1 - ease)
+        this.board.quaternion.slerp(LEVEL, ease)
       }
       this.root.updateMatrixWorld()
     }
@@ -263,8 +287,11 @@ export class Surfer {
       }
       target = this.standingShaka(target, time, eye, mode === 'done' ? smoothstep(0, 0.9, modeTime) : 0)
     } else if (prone) {
-      target = surf.dive > 0 ? PUSH : this.paddlePose(dt, surf, time)
+      target = surf.dive > 0 ? DIVE : this.paddlePose(dt, surf, time)
       ease = surf.dive > 0 ? 9 : modeTime < 0.7 ? 7 : 16
+    } else if (wading) {
+      target = wadePose(-Math.max(0, surf.bottom), surf.steps, this.pace, this.afloat, time)
+      ease = modeTime < 0.8 ? 6 : 14
     } else if (tumbling) {
       target = this.flail(modeTime, time)
     } else {
@@ -276,9 +303,9 @@ export class Surfer {
       ease = 5
     }
     this.pose = this.springs.step(this.pose, target, Math.min(dt, 0.1), ease * 1.7)
-    this.wet = tumbling ? 1 : lerp(this.wet, 0.42, 1 - Math.exp(-dt * 0.12))
+    this.wet = tumbling || surf.under > 0.2 ? 1 : lerp(this.wet, 0.5, 1 - Math.exp(-dt * 0.12))
     this.finish(dt, time, tumbling ? new THREE.Vector3() : new THREE.Vector3(surf.vx, 0, surf.vz), mode === 'stand' ? surf.speed : 0)
-    this.leash.update(this.root, this.board, this.bones.RightFoot, time, tumbling)
+    this.leash.update(this.root, this.board, this.bones.RightFoot, time, tumbling, this.sunk)
   }
 
   private ridePose(surf: SurfPhysics, time: number): Pose {
@@ -376,7 +403,7 @@ export class Surfer {
     this.root.updateMatrixWorld(true)
     this.headWorld.copy(this.head.matrixWorld)
     for (const x of this.balls) x.ball.c.copy(x.at).applyMatrix4(this.bones[x.bone].matrixWorld)
-    this.hair.wet = this.wet
+    this.hair.under = this.sunk
     // Hair lives in world space, so moving through the air streams it out by itself.
     const wind = air.clone().multiplyScalar(speed ? 1 : 0.65).addScaledVector(velocity, -0.12)
     wind.y += speed * 0.06

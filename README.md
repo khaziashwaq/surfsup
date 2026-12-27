@@ -18,7 +18,7 @@ https://vercel.com/new and keep the detected Vite settings.
 | W | paddle; while riding, lean forward for speed |
 | A D | steer |
 | S | turn to face the other way; while riding, slow down so the wave catches up |
-| Space | pop up when the wave lifts you; dive under white water when paddling out |
+| Space | pop up when the wave lifts you; dive under a wave when paddling out |
 | Mouse | look around (click to capture), wheel to zoom |
 | C, E, R, M | camera, shaka, back to the line-up, sound |
 | ` | frame rate, draw calls and memory |
@@ -40,6 +40,8 @@ React and React Three Fiber host the game, Zustand carries what the interface sh
 | `src/game` | `Session` steps the systems in order; `Scene` connects them to React |
 | `src/core` | Input, stores, device quality, maths |
 
+In the shallows he gets off and walks, and gets back on once it is deep enough to paddle.
+
 Physics, camera and spray know the sea only through `OceanSampler` in `src/ocean/types.ts`: height, normal, water velocity,
 depth and turbulence at any world position. `SurfPhysics` never draws, so it is tested headless.
 The wave's shape lives in two places, `OceanField.ts` and `wavesGLSL.ts`. Change both, then run `npm run check:ocean`.
@@ -48,6 +50,13 @@ Motion is kept even by `src/core/pace.ts`: it smooths the frame times the browse
 
 Picture quality drops by itself on slow machines. Add `?full` to the address to lock it at best, or `?low` for the lightest version.
 In the browser console, `game` is the running session and `stage` the scene.
+
+The sky is worked out, not photographed. `src/world/sky.ts` marches sunlight through air, haze and ozone, then through a layer of drifting cumulus,
+repainting a small piece of the clouds each frame. Reflections and ambient light come from the same sky.
+
+Under water, `src/ocean/Underwater.ts` works on the finished picture and its depth: colour lost with distance, shafts of light, nets of light on
+everything, and the cloud of air under a broken wave. `src/fx/Bubbles.ts` and `src/world/reef.ts` add bubbles, sea grass, rocks and fish.
+`src/fx/MotionBlur.ts` smears what crosses the frame while the shutter is open, but keeps the surfer sharp.
 
 The island is not drawn by hand. `tools/build-land.mjs` raises volcanic peaks, lets rain wear them down for a few thousand rounds, then works out
 where sun and sky reach and which slopes a surfer can ever see. `src/world/terrain.ts` reads the result, `land.ts` covers it with sand, forest and rock,
@@ -58,8 +67,7 @@ Files in `public/` are made by the scripts in `tools/`.
 ## Credits
 
 - Surfer's body and skin: [MakeHuman](https://static.makehumancommunity.org/), CC0
-- From [Poly Haven](https://polyhaven.com), all CC0: sky [Table Mountain 1](https://polyhaven.com/a/table_mountain_1_puresky),
-  sand [Sand 02](https://polyhaven.com/a/sand_02) and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02),
+- From [Poly Haven](https://polyhaven.com), all CC0: sand [Sand 02](https://polyhaven.com/a/sand_02) and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02),
   cliffs [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Cliff Side](https://polyhaven.com/a/cliff_side),
   creepers [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01), palm bark [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark),
   trees and plants [Island Tree 01](https://polyhaven.com/a/island_tree_01), [Island Tree 02](https://polyhaven.com/a/island_tree_02),

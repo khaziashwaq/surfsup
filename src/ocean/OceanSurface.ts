@@ -4,6 +4,7 @@ import { shared } from '../world/light'
 import { noiseMapGLSL } from '../world/noise'
 import type { OceanField } from './OceanField'
 import { noiseGLSL, sandGLSL } from './seabed'
+import { submerged } from './Underwater'
 import { MAX_WAVES, surfaceGLSL, syncWaves, waveUniforms, wavesGLSL } from './wavesGLSL'
 
 const FOAM_SIZE = 72 // metres of sea remembered around the player
@@ -105,7 +106,7 @@ const fragmentShader = /* glsl */ `
   ${sandGLSL}
   uniform sampler2D uChop0; uniform sampler2D uChop1; uniform sampler2D uFoamTex; uniform sampler2D uFoamMap;
   uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; uniform float uWake; // board: x, z, heading, visible
-  uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol;
+  uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform float uUnder;
   varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying float vRise; varying float vLip;
   void main() {
     vec3 toEye = cameraPosition - vWorld; float dist = length(toEye); vec3 V = toEye / dist, L = uSunDir;
@@ -220,6 +221,25 @@ const fragmentShader = /* glsl */ `
     shadow *= uBoard.w;
     inner *= 1.0 - shadow * 0.8;
 
+    if (uUnder > 0.5) {
+      // From below. Straight up is a bright round window on the whole sky; beyond its edge the surface is a mirror of the deep.
+      if (!under) N = -N;
+      N = normalize(mix(N, -Ng * (under ? -1.0 : 1.0), smoothstep(6.0, 30.0, dist) * 0.5));
+      vec3 I = -V, out1 = refract(I, N, 1.333);
+      float ci = max(dot(V, N), 0.0), st2 = 1.777 * (1.0 - ci * ci), ct = sqrt(max(1.0 - st2, 0.0));
+      float rs = (1.333 * ci - ct) / (1.333 * ci + ct), rp = (1.333 * ct - ci) / (1.333 * ct + ci), mirror = st2 >= 1.0 ? 1.0 : clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
+      vec3 seen = min(textureLod(uSky, vec3(out1.x, max(out1.y, 0.02), out1.z), 1.5).rgb, vec3(9.0)) * vec3(0.86, 0.98, 1.0);
+      seen += uSunCol * 7.0 * pow(max(dot(out1, L), 0.0), 420.0) + uSunCol * 0.35 * pow(max(dot(out1, L), 0.0), 14.0);
+      vec3 back = reflect(I, N), deep = mix(vec3(0.020, 0.150, 0.175), vec3(0.055, 0.260, 0.265), smoothstep(-0.7, 0.1, back.y) * 0.6 + 0.4 * smoothstep(0.0, 1.0, dot(back, vec3(L.x, 0.0, L.z))));
+      vec3 c = mix(seen, deep, mirror);
+      // Foam overhead lets some light through, and is brightest at its thin edges.
+      vec3 fromBelow = (uSunCol * 0.17 + uSkyCol * 0.5) * vec3(0.60, 0.92, 0.95) * mix(1.15, 0.55, froth);
+      c = mix(c, fromBelow, foam * 0.92);
+      c *= 1.0 - shadow * 0.75;
+      gl_FragColor = vec4(c, 1.0);
+      return;
+    }
+
     vec3 col = inner * (1.0 - fres) + refl * fres * (1.0 - shadow * 0.5);
 
     // Sun glitter (GGX).
@@ -275,6 +295,7 @@ export class Ocean {
       uSky: { value: sky },
       uBoard: { value: new THREE.Vector4() },
       uWake: { value: 0 },
+      uUnder: submerged,
     }
     this.lay = new FullQuad(
       {
@@ -322,6 +343,9 @@ export class Ocean {
     this.mesh.frustumCulled = false
     parent.add(this.mesh)
   }
+
+  /** Where foam lies on the water around the player. */
+  readonly foamPatch = () => ({ map: this.foam[0].texture, centre: this.centre, size: FOAM_SIZE })
 
   /** What any other shader needs to call waveSurface(). */
   get waves(): Record<string, THREE.IUniform> {

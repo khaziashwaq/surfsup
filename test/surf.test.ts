@@ -78,15 +78,14 @@ test('he can paddle anywhere, against the waves, and spin back to face the beach
 test('white water drags him back, and a duck dive gets him under it', () => {
   const pushed = (dive: boolean) => {
     const { sea, surf } = setup(5)
-    surf.z = 45
+    surf.z = 72
     surf.x = sea.breakers[0].peakX
-    let far = 0
-    for (let i = 0; i < 60 * 120; i++) {
+    // Until three seconds after the first broken wave has gone by.
+    for (let i = 0, met = 0; i < 60 * 120 && met < 3 * 120; i++) {
       sea.step(DT, surf.x)
       const w = surf.wave
-      if (w && w.ahead < 3) far = Math.max(far, surf.z)
-      surf.step(DT, { paddle: true, steer: 0, spin: false, pop: dive && !!w && w.ahead > 0 && w.ahead < 4 })
-      if (w && w.ahead < -8 && w.ahead > -20) break
+      if (met || (w && w.ahead < 1)) met++
+      surf.step(DT, { paddle: true, steer: 0, spin: false, pop: dive && !!w && w.ahead > 0 && w.ahead < 5 })
     }
     return surf.z
   }
@@ -116,4 +115,21 @@ test('slowing down to let the wave catch up gets him into the barrel', () => {
     if (surf.ride.barrel > 1.5) barrelled++
   }
   assert.ok(barrelled >= 6, `${barrelled} of 10`)
+})
+
+test('from anywhere along the shore he can wade out, hop on and get back to the line-up', () => {
+  for (const [seed, x, heading] of [[1, 0, Math.PI], [4, -60, 0], [9, 90, 0.4], [12, -150, Math.PI]]) {
+    const { sea, surf } = setup(seed)
+    Object.assign(surf, { x, z: 101, heading })
+    let t = 0
+    const seen = new Set<string>()
+    for (; t < 100 && surf.z > 8; t += DT) {
+      const w = surf.wave
+      sea.step(DT, surf.x)
+      surf.step(DT, { paddle: surf.facing < 0, steer: 0, spin: surf.facing > 0 && !surf.spinning, pop: !!w && w.ahead > 0 && w.ahead < 5 && w.face < 2 })
+      seen.add(surf.mode)
+    }
+    assert.ok(surf.z <= 8, `seed ${seed}: stuck at z ${surf.z.toFixed(0)} after ${t.toFixed(0)} s`)
+    assert.ok(!seen.has('wipeout'))
+  }
 })

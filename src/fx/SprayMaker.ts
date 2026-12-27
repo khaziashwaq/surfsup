@@ -1,27 +1,32 @@
 import type * as THREE from 'three'
 import type { SurfEvent, SurfPhysics } from '../surf/SurfPhysics'
 import type { Tumble } from '../surf/Tumble'
+import { Bubbles } from './Bubbles'
 import { Spray } from './Spray'
 
 /** Decides where the board and the surfer throw water about. */
 export class SprayMaker {
   private spray: Spray
+  private bubbles: Bubbles
   private debt = 0
 
   constructor(parent: THREE.Object3D) {
     this.spray = new Spray(parent)
+    this.bubbles = new Bubbles(parent)
   }
 
   event(e: SurfEvent, surf: SurfPhysics) {
+    this.bubbles.event(e, surf)
     if (e.type === 'wipeout') for (let i = 0; i < 500; i++) this.spray.emit(surf.x, surf.y + 0.2, surf.z, surf.vx * 0.4, 3, surf.vz * 0.5, 2.6)
     if (e.type === 'dive') for (let i = 0; i < 70; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.5, 0.9, surf.vz * 0.5, 0.8)
   }
 
-  update(dt: number, surf: SurfPhysics, tumble: Tumble) {
+  update(dt: number, time: number, surf: SurfPhysics, tumble: Tumble, below: boolean) {
     if (surf.mode === 'stand') this.rail(dt, surf)
     else if (surf.mode === 'wipeout') this.thrash(dt, surf, tumble)
     else this.debt = 0
     this.spray.update(dt)
+    this.bubbles.update(dt, time, surf, tumble, below)
   }
 
   private rail(dt: number, surf: SurfPhysics) {
