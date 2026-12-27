@@ -1,0 +1,19 @@
+<!-- Renders CC0 tree models from eight angles; run with build-nature.py. Expects three/ and mdl/ beside it. -->
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<canvas id=c width=1024 height=512></canvas>
+<script type=module>
+import * as T from 'three'; import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const r=new T.WebGLRenderer({canvas:document.querySelector('#c'),alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true,antialias:true});r.setPixelRatio(1);r.setSize(1024,512,false);r.setClearColor(0,0);r.autoClear=false;
+const L=new GLTFLoader();const cells=[];
+const add=(o,yaw)=>cells.push([o,yaw]);
+const s=await L.loadAsync('/mdl/searsia/m.gltf');s.scene.updateMatrixWorld(true);
+for(const k of 'abcd'){const o=s.scene.getObjectByName('searsia_lucida_'+k+'_LOD0');o.position.set(0,0,0);add(o,0)}
+if(location.hash!=='#nojac'){const j=await L.loadAsync('/mdl/jac/m.gltf');add(j.scene,0);add(j.scene,2.1);add(j.scene,4.2)}add(cells[0][0],1.8);
+const m=(mat,nrm)=>{const map=mat.map;if(map&&!nrm)map.colorSpace=T.NoColorSpace;return new T.ShaderMaterial({side:T.DoubleSide,uniforms:{map:{value:map}},vertexShader:'varying vec2 u;varying vec3 n;void main(){u=uv;n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+fragmentShader:nrm?'uniform sampler2D map;varying vec2 u;varying vec3 n;void main(){if(texture2D(map,u).a<.4)discard;vec3 k=normalize(n);if(k.z<0.)k=-k;gl_FragColor=vec4(k*.5+.5,1.);}':'uniform sampler2D map;varying vec2 u;varying vec3 n;void main(){vec4 c=texture2D(map,u);if(c.a<.4)discard;gl_FragColor=vec4(c.rgb,1.);}'})};
+window.info=[];
+window.draw=(nrm)=>{r.clear();cells.forEach(([o,yaw],i)=>{const g=new T.Scene();const p=o.clone();p.rotation.y+=yaw;g.add(p);p.traverse(x=>{if(x.isMesh)x.material=Array.isArray(x.material)?x.material.map(q=>m(q,nrm)):m(x.material.userData.o||x.material,nrm)});g.updateMatrixWorld(true);
+const b=new T.Box3().setFromObject(p),c=b.getCenter(new T.Vector3()),z=b.getSize(new T.Vector3());const h=Math.max(z.x,z.y)/2*1.02;if(!nrm)info.push([z.x,z.y]);
+const cam=new T.OrthographicCamera(-h,h,h*2,0,.1,200);cam.position.set(c.x,b.min.y,c.z+60);cam.updateMatrixWorld();r.setViewport((i%4)*256,(i>>2)*256,256,256);r.render(g,cam)})};
+window.ready=1;
+</script>

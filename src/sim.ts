@@ -147,6 +147,8 @@ export class Sim {
       this.vz *= drag
       this.x += this.vx * dt
       this.z += this.vz * dt
+      // Ride over: the board coasts round to point at the beach.
+      if (this.mode === 'done' && this.rideTime > 0) this.heading = lerp(0.35, this.heading, Math.exp(-dt * 1.8))
     }
     this.y = this.height(this.x, this.z)
   }

@@ -136,17 +136,20 @@ export class Surfer {
     this.root.updateMatrixWorld()
     this.figure.position.set(0, 0, 0)
     this.figure.rotation.set(0, 0, 0)
-    this.board.position.set(-0.62, 1.12, -0.28)
-    this.board.rotation.set(-Math.PI / 2 - 0.1, 0, 0.12, 'XYZ')
+    // Board stood on its tail, deck forward, held by the near rail.
+    this.board.position.set(-0.64, 1.17, -0.1)
+    this.board.rotation.set(-Math.PI / 2 + 0.05, Math.PI, 0.05, 'YXZ')
     const breath = Math.sin(time * 1.5)
     const shift = Math.sin(time * 0.45)
     let p: Pose = {
       ...STAND,
-      hips: [0.02 + shift * 0.02, 0.98 + breath * 0.002, 0],
+      hips: [0.04 + shift * 0.02, 1.015 + breath * 0.002, 0], hipUp: [0.1, 1, 0],
       chestUp: [-0.03 - shift * 0.03, 1, -0.03 - breath * 0.012],
       look: [-0.15 + Math.sin(time * 0.31) * 0.35, 0.04, 1],
-      // Right hand resting on the board beside him.
-      handR: { ...STAND.handR, pos: [-0.5, 1.24, 0.02], elbow: [-0.5, -1, -0.4], fingers: [-0.3, 0.75, -0.25], palm: [-0.6, -0.1, -1], curl: [0.1, 0.1, 0.12, 0.15, 0.2] },
+      // Right hand hooked over the near rail.
+      handR: { ...STAND.handR, pos: [-0.33, 1.0, -0.015], elbow: [-0.5, 0, -1], fingers: [-0.8, -0.6, -0.05], palm: [-0.1, 0.1, -1], curl: [0.3, 0.16, 0.18, 0.2, 0.24] },
+      handL: { ...STAND.handL, pos: [0.32, 0.83, 0.03] },
+      footL: { ...STAND.footL, pos: [0.2, 0.085, 0.1] }, footR: { ...STAND.footR, pos: [-0.07, 0.085, -0.03] },
     }
     if (time % 9 > 2.2 && time % 9 < 2.3) this.throwShaka(time, 3)
     p = this.withShaka(p, time, eye, 'L', [0.36, 1.4, 0.3])
@@ -286,6 +289,7 @@ export class Surfer {
     for (const m of this.morphs) {
       m.morphTargetInfluences![0] = clamp(this.pose.smile, 0, 1)
       m.morphTargetInfluences![1] = b
+      m.morphTargetInfluences![2] = 0.8 * (1 - clamp(this.pose.smile * 2.5, 0, 1))
     }
     this.skin.roughness = lerp(0.5, 0.3, this.wet)
     this.skin.clearcoat = 0.15 + this.wet * 0.55
@@ -294,7 +298,7 @@ export class Surfer {
     for (const x of this.balls) x.ball.c.copy(x.at).applyMatrix4(this.bones[x.bone].matrixWorld)
     this.hair.wet = this.wet
     // Hair lives in world space, so moving through the air streams it out by itself.
-    const wind = BREEZE.clone().addScaledVector(velocity, -0.12)
+    const wind = BREEZE.clone().multiplyScalar(speed ? 1 : 0.65).addScaledVector(velocity, -0.12)
     wind.y += speed * 0.06
     this.hair.update(dt, this.headWorld, this.balls.map((x) => x.ball), wind, time)
   }

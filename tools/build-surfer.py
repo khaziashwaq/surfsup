@@ -48,7 +48,10 @@ smile = sum(target(U + n) * k for n, k in {
     'mouth-corner-puller': 1.0, 'mouth-part-later': 0.55, 'mouth-upward-retraction': 0.35, 'mouth-open': 0.12,
     'eye-left-slit': 0.3, 'eye-right-slit': 0.3, 'eyebrows-left-up': 0.25, 'eyebrows-right-up': 0.25}.items())
 blink = target(U + 'eye-left-closure') + target(U + 'eye-right-closure')
-MORPHS = {'smile': smile * 0.1, 'blink': blink * 0.1}
+# At rest: lips together, corners lifted, eyes a little narrowed against the sun.
+warm = sum(target(U + n) * k for n, k in {
+    'mouth-corner-puller': 0.6, 'eye-left-slit': 0.4, 'eye-right-slit': 0.4, 'eyebrows-left-down': 0.15, 'eyebrows-right-down': 0.15}.items())
+MORPHS = {'smile': smile * 0.1, 'blink': blink * 0.1, 'warm': warm * 0.1}
 
 V *= 0.1  # decimetres to metres
 floor = V[:13380, 1].min()
@@ -265,7 +268,7 @@ for name, m in {'body': bodymesh, 'shorts': shorts, 'teeth': teethmesh}.items():
     mesh = {'name': name, 'primitives': [prim]}
     if name != 'shorts':
         prim['targets'] = [{'POSITION': acc(f32(d[m['src']]), 'VEC3', 5126, 34962, True)} for d in MORPHS.values()]
-        mesh['extras'] = {'targetNames': list(MORPHS)}; mesh['weights'] = [0, 0]
+        mesh['extras'] = {'targetNames': list(MORPHS)}; mesh['weights'] = [0] * len(MORPHS)
     meshes.append(mesh)
     nodes.append({'name': name, 'mesh': len(meshes) - 1, 'skin': 0})
 ibm = np.tile(np.eye(4), (len(order), 1, 1))

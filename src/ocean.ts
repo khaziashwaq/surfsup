@@ -157,7 +157,7 @@ const fragmentShader = /* glsl */ `
   ${noiseGLSL}
   ${sandGLSL}
   uniform sampler2D uChop0; uniform sampler2D uChop1; uniform sampler2D uFoamTex; uniform sampler2D uFoamMap;
-  uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; // x, z, heading, size
+  uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; uniform float uWake; // board: x, z, heading, visible
   uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol;
   varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying float vRise; varying float vLip;
   void main() {
@@ -173,7 +173,7 @@ const fragmentShader = /* glsl */ `
     vec2 slope = c0.yz * 0.25 + s1 * mix(0.35, 0.9, gust);
     // Water is drawn up the face, stretching ripples into streaks.
     float face = smoothstep(0.12, 0.6, vRise);
-    slope += face * vec2((vnoise(vec2(vGrid.x * 7.0, vGrid.y * 0.9 + uTime)) - 0.5) * 0.34 + (vnoise(vec2(vGrid.x * 19.0, vGrid.y * 2.6 + uTime * 2.0)) - 0.5) * 0.2 + (vnoise(vec2(vGrid.x * 2.1, vGrid.y * 0.35)) - 0.5) * 0.25, 0.0);
+    slope += face * (1.0 - smoothstep(12.0, 45.0, dist)) * vec2((vnoise(vec2(vGrid.x * 7.0, vGrid.y * 0.9 + uTime)) - 0.5) * 0.34 + (vnoise(vec2(vGrid.x * 19.0, vGrid.y * 2.6 + uTime * 2.0)) - 0.5) * 0.2 + (vnoise(vec2(vGrid.x * 2.1, vGrid.y * 0.35)) - 0.5) * 0.25, 0.0);
     vec3 N = normalize(Ng - vec3(slope.x, 0.0, slope.y));
     // Detail lost to distance becomes roughness, so far water shimmers instead of flickering.
     float lost = max(c0.w - dot(c0.yz, c0.yz), 0.0) * 0.06 + max(c1.w - dot(c1.yz, c1.yz), 0.0) * 0.8;
@@ -193,8 +193,8 @@ const fragmentShader = /* glsl */ `
     float path = depth * (1.0 + 0.8 / max(V.y + 0.25, 0.3));
     vec3 absorb = vec3(0.62, 0.105, 0.085);
     float reef = smoothstep(0.52, 0.66, fbm(vGrid * 0.06 + 4.0)) * smoothstep(0.7, 2.0, depth);
-    float ca = 1.0 - abs(vnoise(vGrid * 3.1 + uTime * 0.6) - vnoise(vGrid * 3.7 - uTime * 0.55 + 8.0));
-    vec3 sand = mix(vec3(0.52, 0.43, 0.30), vec3(0.07, 0.085, 0.055), reef) * (0.75 + 0.9 * pow(ca, 9.0) * exp(-depth * 1.1));
+    float ca = 1.0 - abs(vnoise(vGrid * 4.6 + uTime * 0.6 + c0.yz * 3.0) - vnoise(vGrid * 5.3 - uTime * 0.55 + 8.0));
+    vec3 sand = mix(vec3(0.52, 0.43, 0.30), vec3(0.07, 0.085, 0.055), reef) * (0.75 + 0.5 * pow(ca, 5.0) * exp(-depth * 1.1));
     vec3 light = uSunCol * max(L.y, 0.0) * 0.9 + uSkyCol * 0.8;
     vec3 T = exp(-absorb * path);
     vec3 body = vec3(0.012, 0.098, 0.112) * light * 0.85;
@@ -203,7 +203,7 @@ const fragmentShader = /* glsl */ `
     // Sun coming through the wave from behind: thin near the top, so it glows green.
     float thick = mix(7.0, 0.3, smoothstep(0.15, 1.0, vRise)) * (1.0 - 0.6 * vLip);
     float through = pow(clamp(dot(-V, L) * 0.55 + 0.45, 0.0, 1.0), 2.5) * smoothstep(0.05, 0.5, vRise);
-    vec3 glow = uSunCol * exp(-vec3(1.25, 0.20, 0.33) * thick) * vec3(0.20, 0.60, 0.42) * through * 0.5;
+    vec3 glow = uSunCol * exp(-vec3(1.25, 0.20, 0.33) * thick) * vec3(0.19, 0.50, 0.42) * through * 0.5;
     glow *= 0.42 + 0.55 * vnoise(vec2(vGrid.x * 2.3, vGrid.y * 0.7 + uTime * 0.4)) + 0.45 * vnoise(vec2(vGrid.x * 8.5, vGrid.y * 1.6 + uTime * 0.9));
     inner = mix(inner, inner * 0.42, face * (1.0 - vLip)) + glow;
 
@@ -229,6 +229,11 @@ const fragmentShader = /* glsl */ `
       dens = max(dens, face * smoothstep(0.60, 0.78, vnoise(vec2(vGrid.x * 1.1 + 7.0, vGrid.y * 0.16))) * 0.34 * (1.0 - smoothstep(4.0, 22.0, d)));
     }
     dens = max(dens, whiteFront);
+    // Water churned white along the rails.
+    vec2 bp = vGrid - uBoard.xy; float cs = cos(uBoard.z), sn = sin(uBoard.z);
+    vec2 bl = vec2(bp.x * cs - bp.y * sn, bp.x * sn + bp.y * cs);
+    float hull = length(bl / vec2(0.34, 1.25));
+    dens = max(dens, uWake * (1.0 - smoothstep(0.0, 0.55, abs(hull - 1.05) + (vnoise(vGrid * 7.0) - 0.5) * 0.4)) * smoothstep(0.9, -0.2, bl.y) * 0.9);
     // Lace along the water's edge.
     float shoreZone = smoothstep(80.0, 99.0, vGrid.y);
     dens = max(dens, shoreZone * (1.0 - smoothstep(0.015, 0.075, depth)) * 0.85);
@@ -245,8 +250,6 @@ const fragmentShader = /* glsl */ `
     inner = mix(inner, vec3(0.16, 0.36, 0.36) * light, milk * 0.6);
 
     // Board and rider: contact shadow, stretched away from the sun.
-    vec2 bp = vGrid - uBoard.xy; float cs = cos(uBoard.z), sn = sin(uBoard.z);
-    vec2 bl = vec2(bp.x * cs - bp.y * sn, bp.x * sn + bp.y * cs);
     float shadow = (1.0 - smoothstep(0.75, 1.35, length(bl / vec2(0.36, 1.25)))) * 0.75;
     vec2 sd = -normalize(L.xz); float al = clamp(dot(bp, sd), 0.0, 3.6), across = length(bp - sd * al);
     shadow = max(shadow, (1.0 - smoothstep(0.12, 0.42 + al * 0.05, across)) * 0.45 * (1.0 - al / 4.2) * smoothstep(0.0, 0.3, dot(Ng, L)));
@@ -300,6 +303,7 @@ export class Ocean {
       uFoamCenter: { value: this.centre },
       uSky: { value: sky },
       uBoard: { value: new THREE.Vector4() },
+      uWake: { value: 0 },
     }
     this.lay = new FullQuad(
       {
@@ -324,7 +328,7 @@ export class Ocean {
           f = max(f, turb * (0.62 + 0.36 * vnoise(g * 0.7)));
         }
         vec2 a = uTrail.xy, b = uTrail.zw - a; float h = clamp(dot(g - a, b) / max(dot(b, b), 1e-4), 0.0, 1.0);
-        f = max(f, uTrailAmt * (1.0 - smoothstep(0.08, 0.34, length(g - a - b * h))));
+        f = max(f, uTrailAmt * (1.0 - smoothstep(0.10, 0.42, length(g - a - b * h) + (vnoise(g * 5.0) - 0.5) * 0.22)));
         f = max(f, uSplash.w * (1.0 - smoothstep(0.3, 1.0, length(g - uSplash.xy) / max(uSplash.z, 0.01) + (vnoise(g * 2.0) - 0.5) * 0.7)));
         gl_FragColor = vec4(f, 0.0, 0.0, 1.0);
       }`,
@@ -383,7 +387,7 @@ export class Ocean {
     const from = this.wake && Math.hypot(this.wake.x - tail.x, this.wake.z - tail.z) < 4 ? this.wake : tail
     ;(l.uTrail.value as THREE.Vector4).set(from.x, from.z, tail.x, tail.z)
     this.wake = tail
-    l.uTrailAmt.value = board.trail
+    l.uTrailAmt.value = u.uWake.value = board.trail
     ;(l.uSplash.value as THREE.Vector4).set(board.x, board.z, 2.4, board.splash)
     l.uDt.value = Math.min(dt, 0.1)
     l.uPrev.value = this.foam[0].texture
@@ -411,7 +415,7 @@ export class Whitewater {
         uniforms: { ...shared, uWaves: waves, uTime: time },
         vertexShader: /* glsl */ `
           ${wavesGLSL}
-          attribute vec4 aSeed; varying vec2 vQ; varying float vA; varying float vKind; varying float vSeed;
+          attribute vec4 aSeed; varying vec2 vQ; varying float vA; varying float vKind; varying float vSeed; varying float vY;
           float rnd(float n) { return fract(sin(n * 78.233 + aSeed.x * 311.7) * 43758.5453); }
           void main() {
             // Each puff belongs to one of the waves, and is reborn somewhere new every life.
@@ -442,24 +446,24 @@ export class Whitewater {
             }
             vec4 mv = viewMatrix * vec4(p, 1.0);
             float r = rnd(gen + 9.0) * 6.28, c = cos(r), s = sin(r);
-            mv.xy += mat2(c, s, -s, c) * position.xy * size;
+            vec2 off = mat2(c, s, -s, c) * position.xy * size; mv.xy += off; vY = p.y + off.y;
             a *= smoothstep(0.6, 2.0, -mv.z);
             vQ = position.xy; vA = a * ok; vKind = kind; vSeed = rnd(gen) * 40.0;
             gl_Position = ok * a > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
           }`,
         fragmentShader: /* glsl */ `
           ${noiseGLSL}
-          uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uSunDir; varying vec2 vQ; varying float vA; varying float vKind; varying float vSeed;
+          uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uSunDir; varying vec2 vQ; varying float vA; varying float vKind; varying float vSeed; varying float vY;
           void main() {
             float r = length(vQ); if (r > 1.0) discard;
-            float n = fbm(vQ * 1.7 + vSeed), g = vnoise(vQ * 13.0 + vSeed * 3.0);
+            float n = fbm(vQ * 1.7 + vSeed), g = vnoise(vQ * 9.0 + vSeed * 3.0) * 0.55 + vnoise(vQ * 21.0 + vSeed) * 0.45;
             float a = smoothstep(0.25, 0.75, (1.0 - r) * 1.1 + n - 0.38);
-            a *= mix(1.0, smoothstep(0.35, 0.75, g), smoothstep(0.1, 0.9, r) * 0.85); // break the rim into droplets
+            a *= mix(1.0, smoothstep(0.38, 0.62, g), 0.45 + 0.55 * smoothstep(0.1, 0.8, r)); // break the rim into droplets
             vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
             vec3 nn = normalize(vec3(vQ + (n - 0.5) * 1.2, sqrt(max(1.0 - r * r, 0.0)) + 0.25));
             float d = clamp(dot(nn, sunV) * 0.55 + 0.45, 0.0, 1.0), glow = pow(max(-sunV.z, 0.0), 3.0);
-            vec3 col = vec3(0.9, 0.94, 0.96) * (uSunCol * (0.40 * d + 0.22 * glow) + uSkyCol * 0.8);
-            gl_FragColor = vec4(col, a * vA);
+            vec3 col = vec3(0.9, 0.94, 0.96) * (uSunCol * (0.42 * d + 0.55 * glow) + uSkyCol * 1.15) * mix(0.78, 1.12, g);
+            gl_FragColor = vec4(col, a * vA * smoothstep(-0.05, 0.4, vY)); // melt into the water, no hard edge
           }`,
       }),
     )

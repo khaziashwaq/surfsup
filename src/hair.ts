@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 
 const NODES = 11
-const CARDS = 4 // ribbons drawn around each simulated strand
+const FACE = 0.072 // half-width kept clear of hair
+const CARDS = 6 // ribbons drawn around each simulated strand
 
 export type Ball = { c: THREE.Vector3; r: number }
 
@@ -20,11 +21,13 @@ export class Hair {
   private lastRoot: Float32Array
   private lastH = 0.012
   private roots: THREE.Vector3[]
+  private brow: number
   private grow: THREE.Vector3[]
   readonly uniforms: Record<string, THREE.IUniform>
 
   constructor(roots: number[][], normals: number[][], headRest: THREE.Vector3, eyeY: number, uniforms: Record<string, THREE.IUniform>) {
     this.n = roots.length
+    this.brow = eyeY - headRest.y + 0.05
     this.p = new Float32Array(this.n * NODES * 4)
     this.prev = new Float32Array(this.n * NODES * 4)
     this.seg = new Float32Array(this.n)
@@ -93,9 +96,9 @@ export class Hair {
             // Loose salt-water waves, and each ribbon sits slightly apart from its strand.
             float ph = aSeed.y * 6.28;
             float wave = sin(t * (9.0 + aSeed.z * 2.5) + aSeed.x * 0.9 + ph * 0.12) * 0.0095 * smoothstep(0.1, 0.6, t) * (1.0 - 0.6 * uWet);
-            float spread = (0.004 + 0.007 * t) * (1.0 - 0.55 * uWet);
+            float spread = (0.005 + 0.013 * t) * (1.0 - 0.55 * uWet);
             p += side * ((aSeed.y - 0.5) * 2.0 * spread + wave) + nn * ((aSeed.z - 0.5) * 1.6 * spread + wave * 0.6);
-            float w = 0.0075 * (0.75 + 0.5 * aSeed.w) * (1.0 - 0.5 * t);
+            float w = 0.0062 * (0.75 + 0.5 * aSeed.w) * (1.0 - 0.5 * t);
             p += side * position.x * w;
             vT = T; vP = p; vUv = vec2((position.x * 0.5 + 0.5) * 0.25 + floor(aSeed.w * 4.0) * 0.25, t); vS = aSeed.y; vOut = normalize(outw + nn * 0.4);
             gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -144,6 +147,7 @@ export class Hair {
     const carry = damp * (h / this.lastH) // keep speed right when the frame time changes
     this.lastH = h
     const from = this.lastRoot
+    const e = head.elements // columns: his left, up, forward
     for (let i = 0; i < n; i++) {
       const root = this.rootWorld.copy(this.roots[i]).applyMatrix4(head)
       const g = this.dir.copy(this.grow[i]).transformDirection(head)
@@ -188,6 +192,22 @@ export class Hair {
               p[a + 2] = b.c.z + dz * f
             }
           }
+          // Strands part around the face, however hard he stops.
+          const ox = p[a] - e[12]
+          const oy = p[a + 1] - e[13]
+          const oz = p[a + 2] - e[14]
+          const ahead = ox * e[8] + oy * e[9] + oz * e[10]
+          const above = ox * e[4] + oy * e[5] + oz * e[6]
+          if (ahead > 0.045 && above > -0.16 && above < this.brow) {
+            const across = ox * e[0] + oy * e[1] + oz * e[2]
+            const part = this.roots[i].x < 0.012 ? -1 : 1
+            const gap = FACE - across * part
+            if (gap > 0) for (let k = 0; k < 3; k++) {
+              const move = e[k] * part * gap * 0.35
+              p[a + k] += move
+              prev[a + k] += move
+            }
+          }
           const dx = p[a] - p[q]
           const dy = p[a + 1] - p[q + 1]
           const dz = p[a + 2] - p[q + 2]
@@ -218,13 +238,13 @@ function strandTexture() {
   const H = 256
   const data = new Uint8Array(W * H * 4)
   for (let tuft = 0; tuft < 4; tuft++) {
-    for (let s = 0; s < 13; s++) {
+    for (let s = 0; s < 17; s++) {
       const x0 = tuft * 64 + 5 + rand(tuft * 31 + s) * 54
       const bright = 90 + rand(s * 7 + tuft) * 165
       const id = rand(s * 13 + tuft * 5) * 255
       const end = 0.55 + rand(s + tuft * 17) * 0.45
       const bend = (rand(s * 3 + tuft) - 0.5) * 14
-      const wid = 1.6 + rand(s * 5 + tuft) * 1.8
+      const wid = 1.1 + rand(s * 5 + tuft) * 1.3
       for (let y = 0; y < H; y++) {
         const t = y / H
         const cx = THREE.MathUtils.clamp(x0 + bend * t * t, tuft * 64 + 2, tuft * 64 + 61)

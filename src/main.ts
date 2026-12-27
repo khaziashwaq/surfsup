@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
@@ -31,7 +32,7 @@ document.body.prepend(renderer.domElement)
 
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: low ? 0 : 4 }))
 composer.addPass(new RenderPass(scene, camera))
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.05, 0.4, 2.6))
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.025, 0.35, 2.8))
 composer.addPass(new OutputPass())
 const grade = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uDunk: { value: 0 } },
@@ -60,20 +61,21 @@ sunLight.shadow.normalBias = 0.012
 sunLight.shadow.radius = 2.5
 Object.assign(sunLight.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 60 })
 // Light thrown back off the bright sand and sea, like a photographer's reflector.
-const bounce = new THREE.DirectionalLight('#fff2e2', 2.3)
+const bounce = new THREE.DirectionalLight('#fff2e2', 2.8)
 bounce.position.set(-0.45, 0.35, 1)
 scene.add(sunLight, sunLight.target, bounce)
 
-makeLand(scene)
-const [skyPhoto, foamTex, surfer] = await Promise.all([
-  new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}sky.webp`),
-  new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}foam.webp`),
+const texture = (name: string) => new THREE.TextureLoader().loadAsync(import.meta.env.BASE_URL + name)
+const [skyPhoto, foamTex, sand, trees, tilt, rocks, surfer] = await Promise.all([
+  texture('sky.webp'), texture('foam.webp'), texture('sand.jpg'), texture('trees.webp'), texture('trees-tilt.webp'),
+  new GLTFLoader().loadAsync(import.meta.env.BASE_URL + 'rocks.glb'),
   Surfer.load(scene),
 ]).catch((error) => {
   $('start').textContent = 'Could not load. Refresh to try again'
   throw error
 })
 const sky = makeSky(renderer, scene, skyPhoto, low ? 256 : 1024)
+makeLand(scene, { sand, trees, tilt, rocks }, touch ? 5000 : 12000)
 const ocean = new Ocean(scene, sky, foamTex, low ? 0.5 : touch ? 0.7 : 1)
 new Whitewater(scene, ocean.waveUniform, ocean.timeUniform, touch ? 700 : 1500)
 const spray = new Spray(scene)
@@ -180,14 +182,15 @@ function updateCamera(dt: number, time: number) {
       wantOffset.set(side * 3.1, 0.75, 1.5)
       wantLook.set(-side * 1.2, 0.75, -0.5)
     } else {
-      wantOffset.set(-side * 3.7, 1.25, 3.0)
-      wantLook.set(side * 3.2, 0.85, -0.55)
+      // Side on, like a photographer in the channel: foam chasing on one side, open face on the other.
+      wantOffset.set(side * 1.9, 0.9, 4.2)
+      wantLook.set(-side * 0.9, 0.95, -0.6)
     }
     rate = 4
   } else if (mode === 'done') {
-    // Swing round in front of him for the shaka.
-    wantOffset.set(side * 1.5 + Math.sin(time * 0.4) * 0.3, 1.5, 3.1)
-    wantLook.set(-side * 0.1, 0.72, 0)
+    // Swing round in front of him for the shaka, always from the side where the sun is out of the lens.
+    wantOffset.set(1.5 + Math.sin(time * 0.4) * 0.3, 1.5, 3.1)
+    wantLook.set(-0.1, 0.72, 0)
     rate = 2.4
   } else {
     wantOffset.set(-side * 4, 2.2, 5)
@@ -215,14 +218,22 @@ function updateCamera(dt: number, time: number) {
 // ---- effects ----
 let sprayDebt = 0
 function updateSpray(dt: number) {
-  if (sim.mode === 'stand') {
-    sprayDebt += dt * sim.speed * (7 + 34 * Math.abs(sim.turn))
-    const fx = Math.sin(sim.heading)
-    const fz = Math.cos(sim.heading)
-    for (; sprayDebt > 1; sprayDebt--) {
-      const out = -sim.turn * 2.4
-      spray.emit(sim.x - fx, sim.y + 0.1, sim.z - fz, sim.vx * 0.3 + fz * out, 1.2 + Math.abs(sim.turn) * 1.8, sim.vz * 0.4 - fx * out, 0.5)
-    }
+  if (sim.mode !== 'stand') return
+  const fx = Math.sin(sim.heading)
+  const fz = Math.cos(sim.heading)
+  // The rail that is dug into the face peels up a sheet of water; hard turns throw a fan off the tail.
+  const rail = fx > 0 ? 1 : -1
+  const turn = Math.abs(sim.turn)
+  sprayDebt = Math.min(sprayDebt + dt * sim.speed * (22 + 80 * turn), 90)
+  for (; sprayDebt > 1; sprayDebt--) {
+    const fan = Math.random() < turn * 1.2
+    const along = fan ? -0.95 : 0.35 - Math.random() * 1.3
+    const s = fan ? -Math.sign(sim.turn) : rail
+    const x = sim.x + fx * along + fz * s * 0.27
+    const z = sim.z + fz * along - fx * s * 0.27
+    const out = fan ? 1.6 + 2.6 * turn : 0.9
+    const up = fan ? 1.6 + 2.4 * turn : 0.5 + 0.13 * sim.speed
+    spray.emit(x, sim.height(x, z) + 0.02, z, sim.vx * 0.45 + fz * s * out, up, sim.vz * 0.6 - fx * s * out, fan ? 0.9 : 0.45)
   }
 }
 
@@ -233,7 +244,7 @@ function onModeChange(from: Mode, time: number) {
   }
   if (sim.mode === 'wipeout') {
     sound?.thump()
-    for (let i = 0; i < 160; i++) spray.emit(sim.x, sim.y + 0.2, sim.z, sim.vx * 0.4, 3, sim.vz * 0.5, 2.6)
+    for (let i = 0; i < 500; i++) spray.emit(sim.x, sim.y + 0.2, sim.z, sim.vx * 0.4, 3, sim.vz * 0.5, 2.6)
   }
   if (from === 'stand' && sim.mode === 'done') surfer.throwShaka(time + 0.35, 5)
   if (from === 'stand') {
@@ -372,7 +383,7 @@ renderer.setAnimationLoop((ms) => {
   ocean.update(renderer, dt, time, sim.waves, { x: centre.x, z: focusZ }, {
     x: centre.x, z: centre.z, heading: sim.heading,
     visible: playing && sim.mode !== 'wipeout' ? 1 : 0,
-    trail: playing && sim.mode === 'stand' ? 0.35 + 0.4 * Math.abs(sim.turn) : 0,
+    trail: playing && sim.mode === 'stand' ? 0.7 + 0.3 * Math.abs(sim.turn) : 0,
     splash: playing && sim.mode === 'wipeout' ? Math.max(0, 0.9 - sim.modeTime) : 0,
   })
   const subject = playing ? eye.set(sim.x, sim.y + 0.6, sim.z) : eye.copy(BEACH).setY(BEACH.y + 0.9)

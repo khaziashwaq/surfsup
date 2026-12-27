@@ -1,60 +1,79 @@
 import * as THREE from 'three'
+import { shared } from './light'
+import { noiseGLSL } from './shore'
 
-const COUNT = 1400
+const COUNT = 2600
 
+/** Water thrown up by the board: streaking droplets, with a little mist among them. */
 export class Spray {
   private pos = new Float32Array(COUNT * 3)
   private vel = new Float32Array(COUNT * 3)
-  private life = new Float32Array(COUNT)
+  private look = new Float32Array(COUNT * 3) // size, life, mist
   private next = 0
-  private geo = new THREE.BufferGeometry()
+  private geo = new THREE.InstancedBufferGeometry()
 
   constructor(scene: THREE.Scene) {
-    this.pos.fill(-999)
-    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
-    this.geo.setAttribute('life', new THREE.BufferAttribute(this.life, 1))
-    const points = new THREE.Points(
-      this.geo,
+    const g = this.geo
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
+    g.setIndex([0, 1, 2, 0, 2, 3])
+    g.instanceCount = COUNT
+    g.setAttribute('aPos', new THREE.InstancedBufferAttribute(this.pos, 3))
+    g.setAttribute('aVel', new THREE.InstancedBufferAttribute(this.vel, 3))
+    g.setAttribute('aLook', new THREE.InstancedBufferAttribute(this.look, 3))
+    const mesh = new THREE.Mesh(
+      g,
       new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
-        uniforms: { uScale: { value: 1 } },
-        vertexShader: `attribute float life; varying float vLife; uniform float uScale;
-          void main() { vLife = life; vec4 p = modelViewMatrix * vec4(position, 1.0);
-            gl_PointSize = min(90.0, uScale * (0.018 + 0.075 * (1.0 - life)) / -p.z); gl_Position = projectionMatrix * p; }`,
-        fragmentShader: `varying float vLife; void main() { float r = length(gl_PointCoord - 0.5);
-          gl_FragColor = vec4(1.55, 1.45, 1.32, smoothstep(0.5, 0.15, r) * min(vLife * 1.5, 0.75)); }`,
+        uniforms: shared,
+        vertexShader: /* glsl */ `
+          attribute vec3 aPos; attribute vec3 aVel; attribute vec3 aLook; varying vec2 vQ; varying vec3 vLook; varying float vSeed;
+          void main() {
+            vec4 c = viewMatrix * vec4(aPos, 1.0); vec2 v = (viewMatrix * vec4(aVel, 0.0)).xy;
+            float speed = length(v), age = 1.0 - aLook.y; vec2 along = speed > 0.01 ? v / speed : vec2(1.0, 0.0);
+            float size = aLook.x * (1.0 + aLook.z * age * 3.0), stretch = mix(1.0 + speed * 0.75, 1.0, aLook.z);
+            c.xy += along * position.x * size * stretch + vec2(-along.y, along.x) * position.y * size;
+            vQ = position.xy; vLook = aLook; vSeed = fract(float(gl_InstanceID) * 0.618) * 50.0;
+            gl_Position = aLook.y > 0.0 ? projectionMatrix * c : vec4(2.0, 2.0, 2.0, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          ${noiseGLSL}
+          uniform vec3 uSunCol; uniform vec3 uSkyCol; varying vec2 vQ; varying vec3 vLook; varying float vSeed;
+          void main() {
+            float r = length(vQ); if (r > 1.0) discard;
+            float drop = smoothstep(1.0, 0.35, r) * min(vLook.y * 2.5, 0.85);
+            float mist = smoothstep(0.3, 0.8, (1.0 - r) + fbm(vQ * 1.8 + vSeed) - 0.4) * vLook.y * vLook.y * 0.34 * (0.35 + 0.65 * smoothstep(0.35, 0.7, vnoise(vQ * 11.0 + vSeed)));
+            gl_FragColor = vec4(uSunCol * 0.55 + uSkyCol * 1.0, mix(drop, mist, vLook.z));
+          }`,
       }),
     )
-    points.frustumCulled = false
-    points.onBeforeRender = (r, _s, cam) => {
-      const h = r.getDrawingBufferSize(new THREE.Vector2()).y
-      ;(points.material as THREE.ShaderMaterial).uniforms.uScale.value = h * (cam as THREE.PerspectiveCamera).projectionMatrix.elements[5]
-    }
-    scene.add(points)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 4
+    scene.add(mesh)
   }
 
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, spread: number) {
     const i = this.next
     this.next = (i + 1) % COUNT
-    const r = () => (Math.random() - 0.5) * 2 * spread
-    this.pos.set([x + r() * 0.15, y + r() * 0.05, z + r() * 0.15], i * 3)
-    this.vel.set([vx + r(), vy + r() * 0.6, vz + r()], i * 3)
-    this.life[i] = 1
+    const r = () => (Math.random() + Math.random() - 1) * spread
+    this.pos.set([x + r() * 0.12, y + Math.random() * 0.04, z + r() * 0.12], i * 3)
+    const k = 0.55 + Math.random() * 0.75
+    this.vel.set([vx * k + r(), vy * k + r() * 0.5, vz * k + r()], i * 3)
+    const mist = Math.random() < 0.05 ? 1 : 0
+    this.look.set([mist ? 0.03 + Math.random() * 0.06 : 0.004 + 0.010 * Math.random() ** 2, 1, mist], i * 3)
   }
 
   update(dt: number) {
     for (let i = 0; i < COUNT; i++) {
-      if (this.life[i] <= 0) continue
-      this.life[i] -= dt * 1.1
-      if (this.life[i] <= 0) {
-        this.pos[i * 3 + 1] = -999
-        continue
-      }
-      this.vel[i * 3 + 1] -= 7 * dt
-      for (let k = 0; k < 3; k++) this.pos[i * 3 + k] += this.vel[i * 3 + k] * dt
+      const o = i * 3
+      if (this.look[o + 1] <= 0) continue
+      const mist = this.look[o + 2]
+      this.look[o + 1] -= dt * (mist ? 1.5 : 1.25)
+      const drag = Math.exp(-dt * (mist ? 2.6 : 0.5))
+      for (let k = 0; k < 3; k++) this.vel[o + k] *= drag
+      this.vel[o + 1] -= (mist ? 1.6 : 9.2) * dt
+      for (let k = 0; k < 3; k++) this.pos[o + k] += this.vel[o + k] * dt
     }
-    this.geo.attributes.position.needsUpdate = true
-    this.geo.attributes.life.needsUpdate = true
+    for (const name of ['aPos', 'aVel', 'aLook']) this.geo.attributes[name].needsUpdate = true
   }
 }

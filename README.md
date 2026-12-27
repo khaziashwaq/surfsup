@@ -19,4 +19,6 @@ Files in `public/` are made by the scripts in `tools/`.
 ## Credits
 
 - Surfer's body and skin: [MakeHuman](https://static.makehumancommunity.org/), CC0
-- Sky: [Table Mountain 1 (Pure Sky)](https://polyhaven.com/a/table_mountain_1_puresky), Poly Haven, CC0
+- From [Poly Haven](https://polyhaven.com), all CC0: sky [Table Mountain 1](https://polyhaven.com/a/table_mountain_1_puresky),
+  sand [Sand 02](https://polyhaven.com/a/sand_02), trees [Jacaranda](https://polyhaven.com/a/jacaranda_tree) and
+  [Searsia Lucida](https://polyhaven.com/a/searsia_lucida), rocks [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01)
