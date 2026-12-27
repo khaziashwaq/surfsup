@@ -1,0 +1,17 @@
+const flags = new URLSearchParams(location.search)
+
+/** ?low is for machines without a real graphics card, ?full holds the picture at its best. */
+export const low = flags.has('low')
+export const full = flags.has('full')
+export const touch = matchMedia('(pointer: coarse)').matches
+
+/** How much to draw. One place, so a settings menu can take over later. */
+export const quality = {
+  sky: low ? 256 : 1024,
+  samples: low ? 0 : 4,
+  ocean: low ? 0.5 : touch ? 0.7 : 1,
+  puffs: touch ? 700 : 1500,
+  trees: touch ? 5000 : 12000,
+  locks: low ? 5 : touch ? 7 : 11,
+  dpr: Math.min(devicePixelRatio, touch ? 1.5 : 2),
+}

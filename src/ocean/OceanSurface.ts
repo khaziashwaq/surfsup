@@ -1,19 +1,11 @@
 import * as THREE from 'three'
-import { waveSize, type Wave } from './sim'
-import { shared } from './light'
-import { noiseGLSL, sandGLSL } from './shore'
+import { shared } from '../world/light'
+import type { OceanField } from './OceanField'
+import { noiseGLSL, sandGLSL } from './seabed'
+import { MAX_WAVES, surfaceGLSL, syncWaves, waveUniforms, wavesGLSL } from './wavesGLSL'
 
-const MAX_WAVES = 5
 const FOAM_SIZE = 72 // metres of sea remembered around the player
 const FOAM_RES = 640
-
-/** Everything a shader needs to know about where the waves are. Height matches waveHeight() in sim.ts. */
-const wavesGLSL = /* glsl */ `
-  uniform vec4 uWaves[${MAX_WAVES}]; // z, peakX, out, size
-  uniform float uTime;
-  float openFace(vec4 w, float x) { float dx = x - w.y; return sqrt(dx * dx + 4.0) - 2.0 - w.z; }
-  float sech2(float v) { float c = 1.0 / cosh(clamp(v, -18.0, 18.0)); return c * c; }
-`
 
 // --- Small waves: a real wind-sea spectrum, summed on the GPU into tiling slope maps ---
 const TILES = [21, 4.7]
@@ -103,39 +95,11 @@ const vertexShader = /* glsl */ `
   ${wavesGLSL}
   ${noiseGLSL}
   ${sandGLSL}
+  ${surfaceGLSL}
   uniform sampler2D uChop0; uniform vec4 uBoard;
   varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying float vRise; varying float vLip;
-  vec3 surface(vec2 g, out float rise, out float lipOut) {
-    vec3 p = vec3(g.x, 0.0, g.y);
-    rise = 0.0; lipOut = 0.0;
-    for (int i = 0; i < ${MAX_WAVES}; i++) {
-      vec4 w = uWaves[i];
-      if (w.w <= 0.0) continue;
-      float d = openFace(w, g.x), shoulder = smoothstep(0.0, 30.0, d), broken = 1.0 - smoothstep(-10.0, -4.0, d);
-      float A = w.w * (1.0 - 0.45 * shoulder) * (1.0 - 0.4 * broken), L = mix(1.35, 4.5, shoulder);
-      float u = g.y - w.x, f = sech2(u / (u > 0.0 ? L : L * 1.8)), tr = (u - 2.4 * L) / L;
-      p.y += A * (f - 0.16 * exp(-tr * tr));
-
-      // The lip: the top of the wave leans, throws forward, and falls like a projectile.
-      float ragged = (vnoise(vec2(g.x * 1.1, uTime * 0.7)) - 0.5) * 1.3 + (vnoise(vec2(g.x * 4.0, uTime * 1.5)) - 0.5) * 0.4;
-      float dl = d + ragged;
-      float lean = 1.0 - smoothstep(0.5, 9.0, d);
-      float fly = 1.0 - smoothstep(-5.4, 1.0, dl), keep = smoothstep(-12.0, -7.0, d);
-      float lip = smoothstep(0.60, 1.0, f);
-      p.z += A * keep * (0.22 * lean * f * f + 1.35 * pow(fly, 0.6) * lip);
-      p.y -= A * keep * 0.94 * fly * fly * lip * lip;
-      lipOut = max(lipOut, lip * keep * smoothstep(0.02, 0.5, fly));
-
-      // White water: a tumbling front, not a smooth hump.
-      float white = 1.0 - smoothstep(-8.5, -3.5, d);
-      float roll = white * smoothstep(0.08, 0.6, f) * w.w;
-      if (roll > 0.001) {
-        vec2 q = vec2(g.x, u - uTime * 1.3);
-        float b = vnoise(q * 0.9) * 0.55 + vnoise(q * 2.3 + 5.0) * 0.3 + vnoise(q * 5.3 + 9.0) * 0.15;
-        p.y += roll * (b - 0.38) * 0.45; p.z += roll * (b - 0.4) * 0.75;
-      }
-      rise = max(rise, f * A / 2.0 * (1.0 - broken));
-    }
+  vec3 surface(vec2 g, out float rise, out float lip) {
+    vec3 p = waveSurface(g, rise, lip);
     // Thin sheets of water running up the sand and sliding back.
     // Ripples and tide settle under the board, so water never washes through it.
     float near = smoothstep(82.0, 100.0, g.y), calm = smoothstep(1.0, 4.5, length(g - uBoard.xy));
@@ -286,16 +250,17 @@ export class Ocean {
   private lay: FullQuad
   private centre = new THREE.Vector2(1e6, 1e6)
   private wake: { x: number; z: number } | undefined
+  private field: OceanField
 
-  constructor(scene: THREE.Scene, sky: THREE.Texture, foamTex: THREE.Texture, detail = 1) {
+  constructor(parent: THREE.Object3D, field: OceanField, sky: THREE.Texture, foamTex: THREE.Texture, detail = 1) {
+    this.field = field
     foamTex.wrapS = foamTex.wrapT = THREE.RepeatWrapping
     foamTex.anisotropy = 8
     const target = () => new THREE.WebGLRenderTarget(FOAM_RES, FOAM_RES, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false })
     this.foam = [target(), target()]
     this.uniforms = {
       ...shared,
-      uWaves: { value: Array.from({ length: MAX_WAVES }, () => new THREE.Vector4()) },
-      uTime: { value: 0 },
+      ...waveUniforms(field),
       uChop0: { value: this.chop.maps[0] },
       uChop1: { value: this.chop.maps[1] },
       uFoamTex: { value: foamTex },
@@ -349,7 +314,7 @@ export class Ocean {
       new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: this.uniforms, side: THREE.DoubleSide, transparent: true }),
     )
     this.mesh.frustumCulled = false
-    scene.add(this.mesh)
+    parent.add(this.mesh)
   }
 
   get waveUniform() {
@@ -360,19 +325,17 @@ export class Ocean {
     return this.uniforms.uTime
   }
 
+  /** `time` drives ripples and foam; the waves themselves follow the simulation's own clock. */
   update(
-    renderer: THREE.WebGLRenderer, dt: number, time: number, waves: Wave[],
-    focus: { x: number; z: number },
-    board: { x: number; z: number; heading: number; visible: number; trail: number; splash: number },
+    renderer: THREE.WebGLRenderer, dt: number, time: number, focus: { x: number; z: number },
+    rider: { x: number; z: number; heading: number; visible: number; trail: number; splash: number },
   ) {
     const u = this.uniforms
     u.uTime.value = time
-    ;(u.uWaves.value as THREE.Vector4[]).forEach((v, i) => {
-      const w = waves[i]
-      if (w) v.set(w.z, w.peakX, w.out, waveSize(w))
-      else v.set(0, 0, 0, 0)
-    })
+    syncWaves(this.uniforms, this.field, rider)
     this.mesh.position.set(focus.x, 0, focus.z)
+    // The shaders think in terms of where water rests, not where a wave has carried it.
+    const board = { ...rider, ...this.field.restAt(rider.x, rider.z) }
     ;(u.uBoard.value as THREE.Vector4).set(board.x, board.z, board.heading, board.visible)
     this.chop.update(renderer, time)
 
@@ -399,7 +362,7 @@ export class Ocean {
 
 /** Spray and tumbling white water: thousands of soft puffs placed entirely on the GPU. */
 export class Whitewater {
-  constructor(scene: THREE.Scene, waves: THREE.IUniform, time: THREE.IUniform, count: number) {
+  constructor(parent: THREE.Object3D, waves: THREE.IUniform, time: THREE.IUniform, count: number) {
     const geo = new THREE.InstancedBufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
     geo.setIndex([0, 1, 2, 0, 2, 3])
@@ -469,6 +432,6 @@ export class Whitewater {
     )
     mesh.frustumCulled = false
     mesh.renderOrder = 3
-    scene.add(mesh)
+    parent.add(mesh)
   }
 }

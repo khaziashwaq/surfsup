@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { noiseGLSL, sandHeight } from '../ocean/seabed'
 import { shared } from './light'
-import { noiseGLSL, sandHeight } from './shore'
 
 const hash = (x: number, y: number) => {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453
@@ -33,9 +33,9 @@ export function landHeight(x: number, z: number) {
   return sandHeight(x, z) + dune + hills + capes + canopy
 }
 
-export type Nature = { sand: THREE.Texture; trees: THREE.Texture; tilt: THREE.Texture; rocks: GLTF }
+export type Nature = { sand: THREE.Texture; trees: THREE.Texture; tilt: THREE.Texture; rocks: Pick<GLTF, 'scene'> }
 
-export function makeLand(scene: THREE.Scene, nature: Nature, treeCount: number) {
+export function makeLand(scene: THREE.Object3D, nature: Nature, treeCount: number) {
   nature.sand.wrapS = nature.sand.wrapT = THREE.RepeatWrapping
   nature.sand.anisotropy = 8
   const geo = new THREE.PlaneGeometry(2, 1, 300, 260).rotateX(-Math.PI / 2)
@@ -96,7 +96,7 @@ export function makeLand(scene: THREE.Scene, nature: Nature, treeCount: number) 
 }
 
 /** Thousands of pictures of real trees, each turned to face you and lit by the same sun. */
-function forest(scene: THREE.Scene, { trees, tilt }: Nature, count: number) {
+function forest(scene: THREE.Object3D, { trees, tilt }: Nature, count: number) {
   trees.colorSpace = THREE.SRGBColorSpace
   trees.anisotropy = 4
   const at: number[] = []
@@ -162,7 +162,7 @@ function forest(scene: THREE.Scene, { trees, tilt }: Nature, count: number) {
 }
 
 /** Scanned rocks where the headlands meet the sea, and a few on the beach. */
-function boulders(scene: THREE.Scene, rocks: GLTF) {
+function boulders(scene: THREE.Object3D, rocks: Pick<GLTF, 'scene'>) {
   const shapes: THREE.Mesh[] = []
   rocks.scene.updateMatrixWorld(true)
   rocks.scene.traverse((o) => o instanceof THREE.Mesh && shapes.push(o))
@@ -197,7 +197,7 @@ function boulders(scene: THREE.Scene, rocks: GLTF) {
       m.makeRotationY(hash(i, k + 40) * 6.28).scale(new THREE.Vector3(s, s * (0.8 + hash(i, k + 50) * 0.5), s)).setPosition(x, Math.max(landHeight(x, z), -0.9) + s * 0.12, z)
       inst.setMatrixAt(i, m)
     })
-    inst.castShadow = inst.receiveShadow = true
+    inst.receiveShadow = true // too far off for the shadow map, which only covers the surfer
     inst.frustumCulled = false
     scene.add(inst)
   })
@@ -219,7 +219,7 @@ function sway(mat: THREE.Material, amount: string) {
   }
 }
 
-function palms(scene: THREE.Scene) {
+function palms(scene: THREE.Object3D) {
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#7b6a55', roughness: 1 })
   const leafMat = new THREE.MeshStandardMaterial({ map: frondTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.6 })
   sway(trunkMat, 'position.y * position.y * 0.0022')
@@ -286,7 +286,6 @@ function palms(scene: THREE.Scene) {
       m.makeRotationY(hash(i, 7) * 6.28).scale(new THREE.Vector3(s, s, s)).setPosition(x, landHeight(x, z) - 0.2, z)
       inst.setMatrixAt(i, m)
     })
-    inst.castShadow = true
     inst.frustumCulled = false
     scene.add(inst)
   }
@@ -318,7 +317,7 @@ function frondTexture() {
   return t
 }
 
-function grass(scene: THREE.Scene) {
+function grass(scene: THREE.Object3D) {
   const p: number[] = []
   const col: number[] = []
   for (let i = 0; i < 26; i++) {

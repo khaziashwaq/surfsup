@@ -190,7 +190,7 @@ export class Hair {
     const h = this.ready ? Math.min(dt, 0.066) / steps : 0.012
     const damp = Math.exp(-h * (3.2 + this.wet * 3))
     const drag = 1.7 * (1 - 0.65 * this.wet)
-    const carry = damp * (h / this.lastH) // keep speed right when the frame time changes
+    const carry = damp * Math.min(h / this.lastH, 3) // keep speed right when the frame time changes, within reason
     this.lastH = h
     const from = this.lastRoot
     const e = head.elements // columns: his left, up, forward

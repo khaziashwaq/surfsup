@@ -1,0 +1,335 @@
+import { G, angleTo, clamp, damp, lerp, smoothstep, type Vec3 } from '../core/math.ts'
+import type { BreakPoint, OceanSampler } from '../ocean/types.ts'
+
+// The board and its rider, with no rendering, so it can be run headless.
+// It knows the sea only through OceanSampler, so it will ride any ocean that implements that.
+// Heading 0 faces the beach; turning to the rider's left increases it.
+
+export type Mode = 'sit' | 'prone' | 'stand' | 'wipeout' | 'done'
+export type SurfInput = {
+  paddle: boolean
+  steer: number // -1..1, +1 is left
+  pop: boolean // pressed this step: pop up, or duck dive when paddling out
+  spin: boolean // pressed this step: swing the board round to face the other way
+  stall?: boolean // held while riding: weight back, slow down
+}
+export type Ride = { time: number; distance: number; topSpeed: number; barrel: number }
+export type SurfEvent =
+  | { type: 'stand' | 'dive' | 'edge' }
+  | { type: 'missed'; message: string }
+  | { type: 'wipeout'; message: string; ride?: Ride }
+  | { type: 'rideEnd'; message: string; ride: Ride; made: boolean }
+
+/** Takes over in a wipeout, when rider and board are thrown about as loose bodies. */
+export interface LooseBodies {
+  start(from: SurfPhysics): void
+  step(dt: number): { x: number; z: number; heading: number }
+}
+
+export type Place = { lineup: { x: number; z: number }; bounds: { x: [number, number]; z: [number, number] } }
+
+const SPIN_TIME = 0.75
+const DIVE_TIME = 1.5
+const HELD_DOWN = 2.8 // seconds before he is back on the board
+const noRide = (): Ride => ({ time: 0, distance: 0, topSpeed: 0, barrel: 0 })
+
+export class SurfPhysics {
+  mode: Mode = 'sit'
+  modeTime = 0
+  x = 0
+  y = 0
+  z = 0
+  vx = 0
+  vz = 0
+  heading = Math.PI
+  turn = 0 // how hard the board is being turned, -1..1
+  slope = 0 // steepness under the board, along its heading: positive is downhill
+  trim = 0 // weight along the board while riding: +1 forward for speed, -1 back to stall
+  arms = 1 // paddling energy
+  dive = 0 // 0 on the surface, 1 at the bottom of a duck dive
+  paddling = false
+  spinning = false
+  caught = false
+  inBarrel = false
+  ride = noRide()
+  wave: BreakPoint | undefined
+  loose: LooseBodies | undefined
+  onEvent: (e: SurfEvent) => void = () => {}
+
+  readonly sea: OceanSampler
+  private place: Place
+  private normal: Vec3 = { x: 0, y: 1, z: 0 }
+  private water: Vec3 = { x: 0, y: 0, z: 0 }
+  private catchTimer = 0
+  private steepTimer = 0
+  private slowTimer = 0
+  private chasing = 0 // id of the wave he is trying to catch
+  private spinFrom = 0
+  private spinBy = 0
+  private spinTime = 0
+  private diveTime = 0
+  private atEdge = false
+
+  constructor(sea: OceanSampler, place: Place) {
+    this.sea = sea
+    this.place = place
+    this.toLineup()
+  }
+
+  get speed() {
+    return Math.hypot(this.vx, this.vz)
+  }
+
+  /** 1 when pointing at the beach, -1 when pointing out to sea. */
+  get facing() {
+    return Math.cos(this.heading)
+  }
+
+  toLineup() {
+    this.x = this.place.lineup.x
+    this.z = this.place.lineup.z
+    this.vx = this.vz = this.dive = this.diveTime = this.turn = 0
+    this.heading = Math.PI
+    this.arms = 1
+    this.spinning = false
+    this.ride = noRide()
+    this.setMode('sit')
+    this.y = this.sea.height(this.x, this.z)
+  }
+
+  private setMode(mode: Mode) {
+    this.mode = mode
+    this.modeTime = this.catchTimer = this.steepTimer = this.slowTimer = 0
+    this.paddling = this.inBarrel = false
+    if (mode !== 'stand') {
+      this.caught = false
+      this.trim = 0
+    }
+  }
+
+  private wipeout(message: string) {
+    const ride = this.mode === 'stand' ? this.ride : undefined
+    this.setMode('wipeout')
+    this.dive = this.diveTime = 0
+    this.spinning = false
+    this.loose?.start(this)
+    this.onEvent({ type: 'wipeout', message, ride })
+  }
+
+  private endRide(message: string, made = false) {
+    this.setMode('done')
+    this.onEvent({ type: 'rideEnd', message, ride: this.ride, made })
+  }
+
+  step(dt: number, input: SurfInput) {
+    this.modeTime += dt
+    this.wave = this.sea.breakAt(this.x, this.z)
+    if (this.mode === 'wipeout') return this.stepWipeout(dt)
+
+    if (this.mode === 'done') {
+      // Ride over: the board coasts round to point at the beach.
+      this.turn = lerp(this.turn, 0, damp(7, dt))
+      this.heading += angleTo(this.heading, 0.35) * damp(1.8, dt)
+      this.glide(dt, 1, 0.9, 0.05)
+      if (this.modeTime > 5 || (this.modeTime > 1.2 && (input.paddle || input.spin))) this.setMode('sit')
+    } else if (this.mode === 'stand') this.stepRide(dt, input)
+    else this.stepFloat(dt, input)
+    this.stayInBounds(dt)
+    this.y = this.sea.height(this.x, this.z) - 0.95 * this.dive
+  }
+
+  /**
+   * Gravity pulls the board down the slope of the water, and water drags on it. Drag depends on speed
+   * through the water, not over the ground: a wave whose water is moving with you holds you back less.
+   */
+  private glide(dt: number, thrust: number, drag: number, drag2: number, grip = 4) {
+    const { normal: n, water: w } = this
+    this.sea.normal(this.x, this.z, n)
+    this.sea.velocity(this.x, this.z, w)
+    // Water moves less the deeper you go, which is the point of a duck dive.
+    const still = 1 - 0.7 * this.dive
+    w.x *= still
+    w.z *= still
+    // On a slope, only part of gravity points along the surface.
+    this.vx += G * n.x * n.y * dt
+    this.vz += G * n.z * n.y * dt
+
+    // Split speed through the water into along-the-board and sideways. The rail resists sideways
+    // motion and turns most of it into forward speed, which is what carving does.
+    const fx = Math.sin(this.heading)
+    const fz = Math.cos(this.heading)
+    const rx = this.vx - w.x
+    const rz = this.vz - w.z
+    let along = rx * fx + rz * fz
+    let side = rx * fz - rz * fx
+    const kept = side * Math.exp(-dt * grip)
+    if (along > 0) along = Math.sqrt(along * along + 0.8 * (side * side - kept * kept))
+    side = kept
+    along += (thrust - drag * along - drag2 * along * Math.abs(along)) * dt
+
+    // White water grabs the whole board. Under it, in a duck dive, the grip is weak.
+    const grab = Math.exp(-dt * 2.6 * this.sea.turbulence(this.x, this.z) * (1 - 0.92 * this.dive))
+    along *= grab
+    side *= grab
+
+    this.vx = w.x + fx * along + fz * side
+    this.vz = w.z + fz * along - fx * side
+    // Dragging on the sand.
+    const aground = 1 - smoothstep(0.1, 0.45, this.sea.depth(this.x, this.z))
+    if (aground > 0) {
+      const stop = Math.exp(-dt * 9 * aground)
+      this.vx *= stop
+      this.vz *= stop
+    }
+    this.x += this.vx * dt
+    this.z += this.vz * dt
+    this.slope = (n.x * fx + n.z * fz) / n.y
+  }
+
+  private stayInBounds(dt: number) {
+    const { x: bx, z: bz } = this.place.bounds
+    const ox = this.x - clamp(this.x, ...bx)
+    const oz = this.z - clamp(this.z, ...bz)
+    // A current that gets stronger the further out you go.
+    this.vx -= ox * 1.6 * dt
+    this.vz -= oz * 1.6 * dt
+    const out = ox !== 0 || oz < 0
+    if (out && !this.atEdge) this.onEvent({ type: 'edge' })
+    this.atEdge = out
+  }
+
+  // ---- sitting, spinning, paddling, duck diving ----
+
+  private stepFloat(dt: number, input: SurfInput) {
+    this.turn = lerp(this.turn, input.steer, damp(7, dt))
+    if (input.spin && !this.spinning && !this.caught) {
+      // Sit up and swing the legs: straight out to sea, or straight at the beach.
+      this.setMode('sit')
+      this.spinning = true
+      this.spinTime = 0
+      this.spinFrom = this.heading
+      this.spinBy = angleTo(this.heading, this.facing > 0 ? Math.PI : 0)
+    }
+    if (this.spinning) {
+      this.spinTime += dt
+      this.heading = this.spinFrom + this.spinBy * smoothstep(0, SPIN_TIME, this.spinTime)
+      this.spinning = this.spinTime < SPIN_TIME
+    } else this.heading += this.turn * (this.mode === 'sit' ? 1.5 : 1) * dt
+
+    if (this.diveTime > 0) {
+      this.diveTime = Math.max(0, this.diveTime - dt)
+      this.dive = Math.sin(Math.PI * (this.diveTime / DIVE_TIME)) ** 0.7
+    } else this.dive = 0
+
+    if (this.mode === 'sit') {
+      this.arms = Math.min(1, this.arms + dt * 0.2)
+      if (input.paddle && !this.spinning) this.setMode('prone')
+    }
+    this.paddling = this.mode === 'prone' && input.paddle && !this.dive && this.modeTime > 0.25
+    // Fresh arms sprint; tired arms still plod.
+    const thrust = this.paddling ? 1 + 0.95 * smoothstep(0, 0.25, this.arms) : 0
+    if (this.paddling) this.arms = Math.max(0, this.arms - dt / 8)
+    else if (this.mode === 'prone') this.arms = Math.min(1, this.arms + dt * 0.08)
+    this.glide(dt, thrust, this.mode === 'sit' ? 1.6 : 0.62, 0.04)
+
+    const w = this.wave
+    if (w && w.size > 0.9) this.meetWave(dt, input, w)
+    if (this.mode === 'prone' && !input.paddle && !this.dive && !this.caught && this.modeTime > 1 && this.speed < 0.9 && (!w || w.ahead > 14 || w.ahead < -4)) {
+      this.setMode('sit') // nothing going on: sit back up
+    }
+  }
+
+  private meetWave(dt: number, input: SurfInput, w: BreakPoint) {
+    const { ahead: u, face: d } = w
+    const hit = d < -2.5 && u > -1 && u < 1.8
+    if (this.mode === 'sit') {
+      if (hit) this.wipeout('Caught inside. The wave broke right on you.')
+      return
+    }
+    if (this.facing < -0.2) {
+      // Heading out. Go under the white water, or be dragged back by it.
+      if (input.pop && !this.diveTime) {
+        this.diveTime = DIVE_TIME
+        this.onEvent({ type: 'dive' })
+      }
+      return
+    }
+    if (hit && !this.dive) {
+      return this.wipeout(this.z > 5 ? 'Too far in. Start paddling later, so you meet it as it steepens.' : 'Too deep. The wave had already broken there.')
+    }
+    if (this.facing < 0.3) return
+
+    const onFace = u > -0.3 && u < 6 && this.slope > 0.2
+    this.catchTimer = onFace && this.vz > w.speed * 0.8 ? this.catchTimer + dt : 0
+    if (this.catchTimer > 0.12) this.caught = true
+    if (this.caught && (u > 7 || u < -1.5)) this.caught = false
+
+    // Lying down on a face this steep for long buries the nose.
+    this.steepTimer = this.slope > 0.6 ? this.steepTimer + dt : 0
+    if (this.steepTimer > 0.45) {
+      return this.wipeout(this.caught ? 'Nosedive! Pop up as soon as it lifts you.' : 'Nosedive! You were too slow. Start paddling sooner.')
+    }
+    if (input.pop && u < 14) {
+      if (!this.caught) return this.wipeout('Too early. Wait until the wave is carrying you.')
+      this.ride = noRide()
+      this.setMode('stand')
+      this.caught = true
+      return this.onEvent({ type: 'stand' })
+    }
+    if (u > 0 && u < 6) this.chasing = w.id
+    if (u < -2.2 && this.chasing === w.id) {
+      this.chasing = 0
+      this.onEvent({
+        type: 'missed',
+        message: this.arms <= 0.05 ? 'Your arms gave out. Start paddling a little later.' : 'It rolled under you. Start paddling a little sooner.',
+      })
+    }
+  }
+
+  // ---- riding ----
+
+  private stepRide(dt: number, input: SurfInput) {
+    this.turn = lerp(this.turn, input.steer, damp(7, dt))
+    this.heading += this.turn * 1.7 * dt
+    this.trim = lerp(this.trim, input.stall ? -1 : input.paddle ? 1 : 0, damp(5, dt))
+    this.glide(dt, 0, 0.17 - 0.05 * Math.max(0, this.trim) + 0.45 * Math.max(0, -this.trim), 0.03, 7)
+
+    const { ride, wave: w } = this
+    ride.time += dt
+    ride.distance += this.speed * dt
+    ride.topSpeed = Math.max(ride.topSpeed, this.speed)
+    if (!w || w.size < 1.2) return this.endRide('You rode it all the way in!', true)
+
+    const { ahead: u, face: d } = w
+    this.inBarrel = d < -0.4 && u < 2.7 && u > 0
+    if (this.inBarrel) ride.barrel += dt
+    if (d < -4 && u < 3.2) return this.wipeout('The wave caught up with you. Stay ahead of the foam.')
+    if (u < -0.9) return this.endRide('Kicked out over the back.')
+    this.steepTimer = this.slope > 1.2 ? this.steepTimer + dt : 0
+    if (this.steepTimer > 0.8) return this.wipeout('Nosedive! Angle along the wave, not straight down.')
+    this.slowTimer = this.speed < 2.6 ? this.slowTimer + dt : 0
+    if (this.slowTimer > 0.9) this.endRide('You ran out of wave. Stay close to the steep part.')
+  }
+
+  // ---- falling ----
+
+  private stepWipeout(dt: number) {
+    if (this.loose) {
+      const at = this.loose.step(dt)
+      this.x = at.x
+      this.z = at.z
+      this.heading = at.heading
+    } else {
+      this.sea.velocity(this.x, this.z, this.water)
+      this.vx = lerp(this.vx, this.water.x, damp(2, dt))
+      this.vz = lerp(this.vz, this.water.z, damp(2, dt))
+      this.x += this.vx * dt
+      this.z += this.vz * dt
+    }
+    this.y = this.sea.height(this.x, this.z)
+    if (this.modeTime < HELD_DOWN) return
+    this.vx = this.vz = 0
+    this.arms = Math.max(this.arms, 0.5)
+    this.setMode('sit')
+  }
+}

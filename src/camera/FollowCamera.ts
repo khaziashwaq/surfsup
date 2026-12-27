@@ -1,0 +1,138 @@
+import * as THREE from 'three'
+import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math'
+import type { SurfPhysics } from '../surf/SurfPhysics'
+
+export type View = 'follow' | 'channel'
+type Shot = { offset: THREE.Vector3; look: THREE.Vector3; rate: number; fov: number }
+
+/**
+ * A camera operator. Each moment of surfing has a shot; the camera swings round the surfer from one to
+ * the next rather than cutting or passing through him, and the mouse can pull it away at any time.
+ */
+export class FollowCamera {
+  view: View = 'follow'
+  private side: 1 | -1 = 1 // which way the open face runs
+  private angle = 0 // where the camera is around him
+  private reach = 4
+  private rise = 1.4
+  private look = new THREE.Vector3(0, 0.8, -8)
+  private yaw = 0 // added by the mouse
+  private pitch = 0
+  private zoom = 1
+  private idle = 9
+  private barrel = 0
+  private shake = 0
+  private roll = 0
+  private shot: Shot = { offset: new THREE.Vector3(), look: new THREE.Vector3(), rate: 3, fov: 52 }
+
+  /** Straight to the opening shot, with no swing. */
+  cut(surf: SurfPhysics) {
+    this.yaw = this.pitch = 0
+    const s = this.frame(surf, 0)
+    this.angle = Math.atan2(s.offset.x, s.offset.z)
+    this.reach = Math.hypot(s.offset.x, s.offset.z)
+    this.rise = s.offset.y
+    this.look.copy(s.look)
+  }
+
+  private frame(surf: SurfPhysics, time: number): Shot {
+    const { shot, side } = this
+    const { mode, wave } = surf
+    const fx = Math.sin(surf.heading)
+    const fz = Math.cos(surf.heading)
+    shot.rate = 3.2
+    shot.fov = 52
+    if (mode === 'stand') {
+      shot.rate = 3.6
+      shot.fov = 56 + 16 * smoothstep(4, 9, surf.speed)
+      if (this.barrel > 0.25) {
+        // In tight and low from the channel, looking in under the curtain.
+        shot.offset.set(side * 1.7, 0.45, 3.0)
+        shot.look.set(-side * 0.7, 0.8, -0.4)
+        shot.rate = 2.6
+        shot.fov = 66
+      } else if (this.view === 'channel') {
+        // Side on, like a photographer in the water: foam chasing on one side, open face on the other.
+        shot.offset.set(side * 1.9, 0.9, 4.2)
+        shot.look.set(-side * 0.9, 0.95, -0.6)
+      } else {
+        // Behind him and on the beach side of the wave, looking down the line to where he is going.
+        const line = side * 1.18
+        const a = line + 0.45 * angleTo(line, Math.atan2(surf.vx, surf.vz)) + surf.turn * 0.12
+        const ahead = 3 + 0.35 * surf.speed
+        shot.offset.set(-Math.sin(a) * 4.1, 1.25, -Math.cos(a) * 1.6 + 2.5)
+        shot.look.set(Math.sin(a) * ahead, 0.55, Math.cos(a) * ahead * 0.5 - 0.7)
+      }
+    } else if (mode === 'done') {
+      // Swing round in front of him for the shaka, always from the side where the sun is out of the lens.
+      shot.offset.set(1.5 + Math.sin(time * 0.4) * 0.3, 1.5, 3.1)
+      shot.look.set(-0.1, 0.72, 0)
+      shot.rate = 2.4
+      shot.fov = 44
+    } else if (mode === 'wipeout') {
+      shot.offset.set(-side * 3.4, 2.1, 4.6)
+      shot.look.set(0, 0.2, 0)
+      shot.rate = 1.8
+    } else if (surf.facing > 0.3 && wave && wave.ahead < 60 && wave.ahead > -3) {
+      // Facing the beach with a wave coming: stay in front, so it can be seen rising behind him.
+      const near = 1 - smoothstep(8, 30, wave.ahead)
+      shot.offset.set(-side * lerp(1.2, 3.0, near), 1.25, 3.6)
+      shot.look.set(side * lerp(0.2, 1.1, near), 0.5, lerp(-5, -1.4, near))
+      shot.fov = surf.caught ? 46 : 52
+    } else {
+      // Exploring: over his shoulder.
+      shot.offset.set(-fx * 4.5 + fz * 0.7, 1.65 + 0.5 * surf.dive, -fz * 4.5 - fx * 0.7)
+      shot.look.set(fx * 7, 0.2, fz * 7)
+    }
+    return shot
+  }
+
+  update(camera: THREE.PerspectiveCamera, dt: number, time: number, surf: SurfPhysics, mouse: { x: number; y: number; zoom: number }) {
+    const { mode, wave } = surf
+    if (wave && mode === 'prone' && !surf.caught) this.side = wave.side
+    if (mode === 'stand' && Math.abs(surf.vx) > 2.5) this.side = surf.vx > 0 ? 1 : -1
+    // The barrel shot waits a moment, so brushing past the lip does not swing the camera.
+    this.barrel = clamp(this.barrel + (surf.inBarrel ? dt : -dt * 1.5), 0, 0.6)
+
+    this.idle = mouse.x || mouse.y ? 0 : this.idle + dt
+    this.yaw = angleTo(0, this.yaw - mouse.x * 0.0032)
+    this.pitch = clamp(this.pitch + mouse.y * 0.0026, -0.5, 0.95)
+    this.zoom = clamp(this.zoom * Math.exp(mouse.zoom * 0.0009), 0.65, 2.2)
+    if (this.idle > 1.6 && (mode === 'stand' || mode === 'prone' || mode === 'done')) {
+      this.yaw *= 1 - damp(2, dt)
+      this.pitch *= 1 - damp(2, dt)
+    }
+
+    const s = this.frame(surf, time)
+    const k = damp(s.rate, dt)
+    this.angle += angleTo(this.angle, Math.atan2(s.offset.x, s.offset.z)) * k
+    this.reach = lerp(this.reach, Math.hypot(s.offset.x, s.offset.z), k)
+    this.rise = lerp(this.rise, s.offset.y, k)
+    this.look.lerp(s.look, k)
+
+    const portrait = clamp(1.2 - camera.aspect, 0, 0.7)
+    const a = this.angle + this.yaw
+    const reach = this.reach * this.zoom * Math.cos(this.pitch * 0.8) * (1 + portrait * 0.25)
+    const p = camera.position
+    p.set(surf.x + Math.sin(a) * reach, surf.y + 0.95 * surf.dive + this.rise * this.zoom + Math.sin(this.pitch) * this.reach * this.zoom, surf.z + Math.cos(a) * reach)
+    // Never under water: that would need a different sea.
+    const floor = Math.max(surf.sea.height(p.x, p.z), surf.sea.height(p.x + 0.5, p.z), surf.sea.height(p.x, p.z - 0.6)) + 0.5
+    if (p.y < floor) p.y = floor
+
+    const rumble = mode === 'stand' ? 0.012 * smoothstep(5, 9, surf.speed) + 0.03 * (1 - smoothstep(-1, 5, wave?.face ?? 99)) : 0
+    this.shake = lerp(this.shake, mode === 'wipeout' ? 0.2 * Math.exp(-surf.modeTime * 2.5) : rumble, damp(10, dt))
+    p.x += Math.sin(time * 37) * this.shake
+    p.y += Math.sin(time * 43 + 1) * this.shake
+
+    // Looked away with the mouse, he stays in the middle of the picture.
+    const away = Math.min(1, (Math.abs(this.yaw) + Math.abs(this.pitch)) / 0.7)
+    camera.lookAt(
+      surf.x + lerp(this.look.x, 0, away), surf.y + 0.95 * surf.dive + lerp(this.look.y, 0.7, away), surf.z + lerp(this.look.z, 0, away),
+    )
+    // Lean into turns, more when following than when watching.
+    this.roll = lerp(this.roll, mode === 'stand' ? surf.turn * (this.view === 'follow' && this.barrel < 0.25 ? 0.13 : 0.06) : 0, damp(5, dt))
+    camera.rotateZ(this.roll)
+    camera.fov = lerp(camera.fov, s.fov + portrait * 22, damp(3.5, dt))
+    camera.updateProjectionMatrix()
+  }
+}

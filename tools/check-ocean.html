@@ -1,0 +1,37 @@
+<!doctype html>
+<script type="module">
+  // Draws the sea's height from the shader into a float texture, and compares it with what the physics believes.
+  import * as THREE from 'three'
+  import { OceanField } from '/src/ocean/OceanField.ts'
+  import { noiseGLSL } from '/src/ocean/seabed.ts'
+  import { surfaceGLSL, syncWaves, waveUniforms, wavesGLSL } from '/src/ocean/wavesGLSL.ts'
+  import { TROPICAL } from '/src/world/destinations.ts'
+
+  const N = 128
+  const field = new OceanField(TROPICAL.swells, TROPICAL.surf)
+  field.freshen(0)
+  for (let i = 0; i < 40 * 60; i++) field.step(1 / 60, 0)
+  const uniforms = waveUniforms(field)
+  syncWaves(uniforms, field)
+  const renderer = new THREE.WebGLRenderer()
+  const target = new THREE.WebGLRenderTarget(N, N, { type: THREE.FloatType })
+  const scene = new THREE.Scene()
+  scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    defines: { SIM_ONLY: 1 }, uniforms,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `varying vec2 vUv; ${wavesGLSL} ${noiseGLSL} ${surfaceGLSL}
+      void main() { float a, b; vec3 p = waveSurface(vec2(vUv.x * 60.0 - 30.0, vUv.y * 60.0 - 30.0), a, b); gl_FragColor = vec4(p, 1.0); }`,
+  })))
+  renderer.setRenderTarget(target)
+  renderer.render(scene, new THREE.Camera())
+  const px = new Float32Array(N * N * 4)
+  renderer.readRenderTargetPixels(target, 0, 0, N, N, px)
+  let worst = 0, top = -9, low = 9
+  for (let i = 0; i < N * N; i++) {
+    const [x, y, z] = px.subarray(i * 4)
+    // The physics is asked in world space: where did this patch of water end up, and how high is it?
+    worst = Math.max(worst, Math.abs(field.height(x, z) - y))
+    top = Math.max(top, y); low = Math.min(low, y)
+  }
+  window.result = { worst, top, low, waves: field.breakers.length }
+</script>

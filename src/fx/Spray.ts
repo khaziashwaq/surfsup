@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { shared } from './light'
-import { noiseGLSL } from './shore'
+import { noiseGLSL } from '../ocean/seabed'
+import { shared } from '../world/light'
 
 const COUNT = 2600
 
@@ -12,7 +12,7 @@ export class Spray {
   private next = 0
   private geo = new THREE.InstancedBufferGeometry()
 
-  constructor(scene: THREE.Scene) {
+  constructor(parent: THREE.Object3D) {
     const g = this.geo
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
     g.setIndex([0, 1, 2, 0, 2, 3])
@@ -49,7 +49,7 @@ export class Spray {
     )
     mesh.frustumCulled = false
     mesh.renderOrder = 4
-    scene.add(mesh)
+    parent.add(mesh)
   }
 
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, spread: number) {

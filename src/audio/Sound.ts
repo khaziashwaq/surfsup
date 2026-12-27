@@ -1,4 +1,5 @@
-import { clamp, smoothstep, openFace, type Sim } from './sim'
+import { clamp, smoothstep } from '../core/math'
+import type { SurfPhysics } from '../surf/SurfPhysics'
 
 const NOTES = [220, 261.6, 329.6, 392, 440, 523.3, 659.3, 784]
 const PATTERN = [0, 2, 4, 5, 3, 5, 4, 6, 1, 3, 5, 6, 4, 7, 5, 6]
@@ -58,19 +59,19 @@ export class Sound {
     o.stop(t + 0.5)
   }
 
-  update(sim: Sim) {
+  update(surf: SurfPhysics) {
     const { ctx } = this
     const t = ctx.currentTime
-    const w = sim.nearest
-    const near = w ? Math.exp(-Math.abs(sim.z - w.z) / 14) : 0
-    const pocket = w ? 1 - smoothstep(0, 9, openFace(w, sim.x)) : 0
-    const riding = sim.mode === 'stand'
-    const lifted = sim.mode === 'prone' && sim.caught
+    const w = surf.wave
+    const near = w ? Math.exp(-Math.abs(w.ahead) / 14) : 0
+    const pocket = w ? 1 - smoothstep(0, 9, w.face) : 0
+    const riding = surf.mode === 'stand'
+    const lifted = surf.mode === 'prone' && surf.caught
     this.master.gain.setTargetAtTime(this.muted ? 0 : 0.8, t, 0.05)
     this.roar.gain.setTargetAtTime(0.1 + near * (0.35 + 0.5 * pocket), t, 0.15)
-    this.wind.gain.setTargetAtTime(riding ? clamp((sim.speed - 3) * 0.03, 0, 0.2) : 0.008, t, 0.12)
+    this.wind.gain.setTargetAtTime(riding ? clamp((surf.speed - 3) * 0.03, 0, 0.2) : 0.008, t, 0.12)
     // The world goes quiet as the wave lifts you, then opens up as you stand.
-    this.filter.frequency.setTargetAtTime(lifted || sim.mode === 'wipeout' ? 260 : sim.inBarrel ? 1100 : 9000, t, lifted ? 0.08 : 0.15)
+    this.filter.frequency.setTargetAtTime(lifted || surf.mode === 'wipeout' || surf.dive > 0.3 ? 260 : surf.inBarrel ? 1100 : 9000, t, lifted ? 0.08 : 0.15)
     this.music.gain.setTargetAtTime(riding ? 0.16 : 0, t, riding ? 0.1 : 0.4)
 
     if (!riding) {

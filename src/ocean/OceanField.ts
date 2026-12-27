@@ -1,0 +1,224 @@
+import { G, clamp, lerp, smoothstep, type Vec3 } from '../core/math.ts'
+import { sandHeight } from './seabed.ts'
+import type { BreakPoint, BreakSpec, OceanSampler, Swell } from './types.ts'
+
+/** Shoaling water: swell gives way to the breaking waves as the bay gets shallow. */
+export const SWELL_FADE: [number, number] = [25, 92]
+/** Metres of effective depth in the breaking zone. Decides how much water a wave carries with it. */
+const SHELF = 3.2
+
+export type Breaker = { id: number; z: number; peakX: number; size: number; out: number; age: number; fast: number }
+type Layer = { kx: number; kz: number; w: number; a: number; q: number }
+
+/** Distance along the crest from the breaking edge: positive is open face, negative has broken. */
+export function openFace(b: Breaker, x: number) {
+  const dx = x - b.peakX
+  return Math.sqrt(dx * dx + 4) - 2 - b.out
+}
+
+/**
+ * The sea as the simulation knows it: layers of Gerstner swell, plus breaking waves.
+ * Water is described by where each patch of surface *rests* (a, c) and how far it is carried from there.
+ * surfaceGLSL in wavesGLSL.ts is the same maths for the GPU; `npm run check:ocean` compares the two.
+ */
+export class OceanField implements OceanSampler {
+  time = 0
+  level = 0 // rises as the surfer improves: bigger, faster-breaking waves
+  breakers: Breaker[] = []
+  readonly layers: Layer[]
+  private nextWave: number
+  private inSet = 0
+  private ids = 0
+  private p: Vec3 = { x: 0, y: 0, z: 0 }
+  private rest = { x: 0, z: 0 }
+
+  readonly spec: BreakSpec
+  private random: () => number
+
+  constructor(swells: Swell[], spec: BreakSpec, random: () => number = Math.random) {
+    this.spec = spec
+    this.random = random
+    this.layers = swells.map((s) => {
+      const k = (Math.PI * 2) / s.length
+      return { kx: Math.sin(s.angle) * k, kz: Math.cos(s.angle) * k, w: Math.sqrt(G * k), a: s.height, q: s.steepness * s.height }
+    })
+    this.nextWave = spec.gap
+  }
+
+  size(b: Breaker) {
+    return b.size * lerp(0.65, 1, smoothstep(-80, this.spec.breakZ, b.z)) * (1 - smoothstep(...this.spec.fadeZ, b.z))
+  }
+
+  // ---- the surface ----
+
+  /** Where the patch of water resting at (a, c) is now. */
+  private surface(a: number, c: number, out: Vec3) {
+    let x = a
+    let y = 0
+    let z = c
+    const deep = 1 - smoothstep(...SWELL_FADE, c)
+    if (deep > 0) for (const l of this.layers) {
+      const ph = l.kx * a + l.kz * c - l.w * this.time
+      const s = Math.sin(ph)
+      const k = Math.hypot(l.kx, l.kz)
+      x -= (l.q * l.kx * s * deep) / k
+      z -= (l.q * l.kz * s * deep) / k
+      y += l.a * Math.cos(ph) * deep
+    }
+    for (const b of this.breakers) {
+      const d = openFace(b, a)
+      const shoulder = smoothstep(0, 30, d)
+      const broken = smoothstep(-4, -10, d)
+      const A = this.size(b) * (1 - 0.45 * shoulder) * (1 - 0.4 * broken)
+      const L = lerp(1.35, 4.5, shoulder)
+      const u = c - b.z
+      const s = 1 / Math.cosh(u / (u > 0 ? L : L * 1.8))
+      const f = s * s
+      const tr = (u - 2.4 * L) / L
+      y += A * (f - 0.16 * Math.exp(-tr * tr))
+      z += A * smoothstep(-12, -7, d) * 0.22 * (1 - smoothstep(0.5, 9, d)) * f * f
+    }
+    out.x = x
+    out.y = y
+    out.z = z
+    return out
+  }
+
+  /** Which patch of water is now at world (x, z). */
+  restAt(x: number, z: number, out = { x: 0, z: 0 }) {
+    let a = x
+    let c = z
+    for (let i = 0; i < 8; i++) {
+      const p = this.surface(a, c, this.p)
+      const ex = p.x - x
+      const ez = p.z - z
+      a -= ex
+      c -= ez * 0.8 // the front of a steep wave is folded tight; smaller steps settle
+      if (ex * ex + ez * ez < 1e-6) break
+    }
+    out.x = a
+    out.z = c
+    return out
+  }
+
+  height(x: number, z: number) {
+    const r = this.restAt(x, z, this.rest)
+    return this.surface(r.x, r.z, this.p).y
+  }
+
+  normal(x: number, z: number, out: Vec3) {
+    const e = 0.08
+    const nx = this.height(x - e, z) - this.height(x + e, z)
+    const nz = this.height(x, z - e) - this.height(x, z + e)
+    const l = Math.hypot(nx, 2 * e, nz)
+    out.x = nx / l
+    out.y = (2 * e) / l
+    out.z = nz / l
+    return out
+  }
+
+  velocity(x: number, z: number, out: Vec3) {
+    const { x: a, z: c } = this.restAt(x, z, this.rest)
+    let vx = 0
+    let vy = 0
+    let vz = 0
+    const deep = 1 - smoothstep(...SWELL_FADE, c)
+    if (deep > 0) for (const l of this.layers) {
+      const ph = l.kx * a + l.kz * c - l.w * this.time
+      const k = Math.hypot(l.kx, l.kz)
+      const run = l.q * l.w * Math.cos(ph) * deep
+      vx += (run * l.kx) / k
+      vz += (run * l.kz) / k
+      vy += l.a * l.w * Math.sin(ph) * deep
+    }
+    const speed = this.spec.speed
+    for (const b of this.breakers) {
+      const d = openFace(b, a)
+      const u = c - b.z
+      if (u < -30 || u > 25) continue
+      const shoulder = smoothstep(0, 30, d)
+      const A = this.size(b) * (1 - 0.45 * shoulder) * (1 - 0.4 * smoothstep(-4, -10, d))
+      const L = lerp(1.35, 4.5, shoulder) * (u > 0 ? 1 : 1.8)
+      const s = 1 / Math.cosh(u / L)
+      const eta = A * s * s
+      // A wave passes through water, carrying it forward only a little; the surface rises ahead and falls behind.
+      vz += (speed * eta) / (SHELF + eta)
+      vy += (2 * speed * eta * Math.tanh(u / L)) / L
+      // Broken water is different: the whole front travels with the wave.
+      const front = this.front(d, u)
+      vz += (speed * 0.95 - vz) * front
+      vy *= 1 - front
+    }
+    out.x = vx
+    out.y = vy
+    out.z = vz
+    return out
+  }
+
+  private front(d: number, u: number) {
+    return smoothstep(-2.8, -6, d) * smoothstep(-5, -1.2, u) * (1 - smoothstep(1.4, 3.2, u))
+  }
+
+  depth(x: number, z: number) {
+    return this.height(x, z) - sandHeight(x, z)
+  }
+
+  turbulence(x: number, z: number) {
+    const { x: a, z: c } = this.restAt(x, z, this.rest)
+    let t = 0
+    for (const b of this.breakers) t = Math.max(t, this.front(openFace(b, a), c - b.z) * Math.min(1, this.size(b) / 1.5))
+    return t
+  }
+
+  breakAt(x: number, z: number): BreakPoint | undefined {
+    const { x: a, z: c } = this.restAt(x, z, this.rest)
+    let best: Breaker | undefined
+    for (const b of this.breakers) if (b.z < c + 3 && (!best || b.z > best.z)) best = b
+    return best && { ahead: c - best.z, face: openFace(best, a), side: a >= best.peakX ? 1 : -1, size: this.size(best), speed: this.spec.speed, id: best.id }
+  }
+
+  // ---- the waves coming in ----
+
+  /** Moves the sea on. `nearX` is where the surfer waits, so peaks turn up within reach of him. */
+  step(dt: number, nearX: number) {
+    this.time += dt
+    const { breakZ, speed, fadeZ } = this.spec
+    for (const b of this.breakers) {
+      b.z += speed * dt
+      if (b.z < breakZ) b.out = (b.z - breakZ) * 0.7
+      else {
+        // The break starts gently, then runs in faster and slower sections.
+        b.age += dt
+        const base = lerp(1.6, 4.1, smoothstep(0, 3.5, b.age)) + b.fast * smoothstep(3, 6, b.age)
+        b.out += (base + Math.sin(b.age * 0.9) * 1.3 * smoothstep(3, 5, b.age)) * dt
+      }
+    }
+    if (this.breakers.length && this.breakers[0].z >= fadeZ[1]) this.breakers = this.breakers.filter((b) => b.z < fadeZ[1])
+    this.nextWave -= dt
+    if (this.nextWave <= 0) this.spawn(-125, nearX)
+  }
+
+  spawn(z: number, nearX: number) {
+    const { range, size, setWaves, gap, lull } = this.spec
+    const side = this.random() < 0.5 ? -1 : 1
+    // Waves come in sets. The biggest is usually in the middle.
+    const place = Math.sin(((this.inSet + 0.5) / setWaves) * Math.PI)
+    this.breakers.push({
+      id: ++this.ids,
+      z,
+      peakX: clamp(nearX, ...range) + side * lerp(7, 10, this.random()),
+      size: lerp(size[0], size[1], clamp(place * 0.6 + this.random() * 0.5 - 0.1, 0, 1)) + Math.min(this.level, 6) * 0.1,
+      fast: Math.min(this.level, 6) * 0.3,
+      out: 0,
+      age: 0,
+    })
+    this.inSet = (this.inSet + 1) % setWaves
+    this.nextWave = this.inSet ? gap : lull
+  }
+
+  /** Makes sure a clean wave is on its way to someone who has just reached the line-up. */
+  freshen(nearX: number) {
+    this.breakers = this.breakers.filter((b) => b.z > this.spec.breakZ + 12 || b.z < -50)
+    if (!this.breakers.some((b) => b.z < 0)) this.spawn(-66, nearX)
+  }
+}

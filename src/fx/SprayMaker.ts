@@ -1,0 +1,55 @@
+import type * as THREE from 'three'
+import type { SurfEvent, SurfPhysics } from '../surf/SurfPhysics'
+import type { Tumble } from '../surf/Tumble'
+import { Spray } from './Spray'
+
+/** Decides where the board and the surfer throw water about. */
+export class SprayMaker {
+  private spray: Spray
+  private debt = 0
+
+  constructor(parent: THREE.Object3D) {
+    this.spray = new Spray(parent)
+  }
+
+  event(e: SurfEvent, surf: SurfPhysics) {
+    if (e.type === 'wipeout') for (let i = 0; i < 500; i++) this.spray.emit(surf.x, surf.y + 0.2, surf.z, surf.vx * 0.4, 3, surf.vz * 0.5, 2.6)
+    if (e.type === 'dive') for (let i = 0; i < 70; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.5, 0.9, surf.vz * 0.5, 0.8)
+  }
+
+  update(dt: number, surf: SurfPhysics, tumble: Tumble) {
+    if (surf.mode === 'stand') this.rail(dt, surf)
+    else if (surf.mode === 'wipeout') this.thrash(dt, surf, tumble)
+    else this.debt = 0
+    this.spray.update(dt)
+  }
+
+  private rail(dt: number, surf: SurfPhysics) {
+    const fx = Math.sin(surf.heading)
+    const fz = Math.cos(surf.heading)
+    // The rail that is dug into the face peels up a sheet of water; hard turns throw a fan off the tail.
+    const rail = fx > 0 ? 1 : -1
+    const turn = Math.abs(surf.turn)
+    this.debt = Math.min(this.debt + dt * surf.speed * (22 + 80 * turn), 90)
+    for (; this.debt > 1; this.debt--) {
+      const fan = Math.random() < turn * 1.2
+      const along = fan ? -0.95 : 0.35 - Math.random() * 1.3
+      const s = fan ? -Math.sign(surf.turn) : rail
+      const x = surf.x + fx * along + fz * s * 0.27
+      const z = surf.z + fz * along - fx * s * 0.27
+      const out = fan ? 1.6 + 2.6 * turn : 0.9
+      const up = fan ? 1.6 + 2.4 * turn : 0.5 + 0.13 * surf.speed
+      this.spray.emit(x, surf.sea.height(x, z) + 0.02, z, surf.vx * 0.45 + fz * s * out, up, surf.vz * 0.6 - fx * s * out, fan ? 0.9 : 0.45)
+    }
+  }
+
+  /** Whatever breaks the surface while he is rolled about kicks up water. */
+  private thrash(dt: number, surf: SurfPhysics, tumble: Tumble) {
+    this.debt = Math.min(this.debt + dt * 130 * surf.sea.turbulence(surf.x, surf.z), 40)
+    for (; this.debt > 1; this.debt--) {
+      const { at } = Math.random() < 0.5 ? tumble.rider : tumble.board
+      const top = surf.sea.height(at.x, at.z)
+      if (Math.abs(top - at.y) < 0.6) this.spray.emit(at.x, top + 0.05, at.z, 0, 1.8, 2, 1.5)
+    }
+  }
+}
