@@ -11,7 +11,10 @@ export const quality = {
   samples: low ? 0 : 4,
   ocean: low ? 0.5 : touch ? 0.7 : 1,
   puffs: touch ? 700 : 1500,
-  trees: touch ? 5000 : 12000,
+  trees: low ? 9000 : touch ? 11000 : 26000,
+  land: low ? 0.6 : touch ? 0.7 : 1,
+  palms: touch ? 55 : 95,
+  tufts: touch ? 700 : 1700,
   locks: low ? 5 : touch ? 7 : 11,
   dpr: Math.min(devicePixelRatio, touch ? 1.5 : 2),
   pixels: touch ? 1.1e6 : 2.6e6, // more than this costs a lot and shows very little

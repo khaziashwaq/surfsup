@@ -33,5 +33,6 @@ export function makeSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, photo
   scene.environment = pmrem.fromCubemap(sharp.texture).texture
   scene.background = sharp.texture
   pmrem.dispose()
+  shared.uSky.value = sharp.texture
   return sharp.texture
 }

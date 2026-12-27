@@ -49,11 +49,21 @@ Motion is kept even by `src/core/pace.ts`: it smooths the frame times the browse
 Picture quality drops by itself on slow machines. Add `?full` to the address to lock it at best, or `?low` for the lightest version.
 In the browser console, `game` is the running session and `stage` the scene.
 
+The island is not drawn by hand. `tools/build-land.mjs` raises volcanic peaks, lets rain wear them down for a few thousand rounds, then works out
+where sun and sky reach and which slopes a surfer can ever see. `src/world/terrain.ts` reads the result, `land.ts` covers it with sand, forest and rock,
+and `forest.ts`, `palms.ts` and `beach.ts` plant it. The sun never moves, so `shade.ts` draws the long palm shadows only once, at the start.
+
 Files in `public/` are made by the scripts in `tools/`.
 
 ## Credits
 
 - Surfer's body and skin: [MakeHuman](https://static.makehumancommunity.org/), CC0
 - From [Poly Haven](https://polyhaven.com), all CC0: sky [Table Mountain 1](https://polyhaven.com/a/table_mountain_1_puresky),
-  sand [Sand 02](https://polyhaven.com/a/sand_02), trees [Jacaranda](https://polyhaven.com/a/jacaranda_tree) and
-  [Searsia Lucida](https://polyhaven.com/a/searsia_lucida), rocks [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01)
+  sand [Sand 02](https://polyhaven.com/a/sand_02) and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02),
+  cliffs [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Cliff Side](https://polyhaven.com/a/cliff_side),
+  creepers [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01), palm bark [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark),
+  trees and plants [Island Tree 01](https://polyhaven.com/a/island_tree_01), [Island Tree 02](https://polyhaven.com/a/island_tree_02),
+  [Jacaranda](https://polyhaven.com/a/jacaranda_tree), [Pachira](https://polyhaven.com/a/pachira_aquatica_01), [Didelta](https://polyhaven.com/a/didelta_spinosa),
+  [Fern 02](https://polyhaven.com/a/fern_02) and [Calathea](https://polyhaven.com/a/calathea_orbifolia_01),
+  driftwood [Dead Tree Trunk](https://polyhaven.com/a/dead_tree_trunk), [Dead Tree Trunk 02](https://polyhaven.com/a/dead_tree_trunk_02) and
+  [Dry Branches](https://polyhaven.com/a/dry_branches_medium_01), rocks [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01)

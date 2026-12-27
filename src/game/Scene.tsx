@@ -11,9 +11,11 @@ import { useGame } from '../core/store'
 import { SprayMaker } from '../fx/SprayMaker'
 import { makeComposer } from '../fx/post'
 import { Ocean, Whitewater } from '../ocean/OceanSurface'
-import { landHeight, makeLand, setWind } from '../world/land'
+import { setWind } from '../world/air'
 import { SUN, SUN_COLOR, SUN_STRENGTH } from '../world/light'
+import { makeNature, type NatureFiles } from '../world/nature'
 import { makeSky } from '../world/sky'
+import { landHeight, landReady } from '../world/terrain'
 import { Phase } from './frame'
 import type { Session } from './Session'
 
@@ -23,22 +25,27 @@ const file = (name: string) => import.meta.env.BASE_URL + name
 /** Where he stands on the title screen. */
 const BEACH = new THREE.Vector3(0.5, landHeight(0.5, 109.5), 109.5)
 
-const PHOTOS = ['sky.webp', 'foam.webp', 'sand.jpg', 'trees.webp', 'trees-tilt.webp', 'skin.jpg'].map(file)
+const PHOTOS = ['sky.webp', 'foam.webp', 'skin.jpg'].map(file)
+
+const GROUND = ['sand.jpg', 'sand-wet.jpg', 'land-light.webp', 'canopy.webp', 'canopy-tone.webp', 'cliff.webp', 'ledges.webp', 'creeper.webp', 'trees.webp', 'trees-tilt.webp', 'bark.webp'].map(file)
+const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb'].map(file)
 
 /** Loads everything first, so that nothing below is ever built twice. */
 export function Scene({ session, ready }: With & { ready: Promise<void> }) {
-  const [skyPhoto, foam, sand, trees, tilt, skin] = useLoader(THREE.TextureLoader, PHOTOS)
-  const rocks = useGLTF(file('rocks.glb'), false, false)
+  const [skyPhoto, foam, skin] = useLoader(THREE.TextureLoader, PHOTOS)
+  const [sand, wet, light, canopy, tone, cliff, ledges, creeper, trees, tilt, bark] = useLoader(THREE.TextureLoader, GROUND)
+  const [rocks, ...wood] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
   const figure = useGLTF(file('surfer.glb'), false, false)
   const data = JSON.parse(useLoader(THREE.FileLoader, file('surfer.json')) as string) as SurferData
   use(ready)
+  use(landReady)
   return (
     <>
       <Clock session={session} />
       <Camera session={session} />
       <Lights session={session} />
       <Sea session={session} photo={skyPhoto} foam={foam} />
-      <Land sand={sand} trees={trees} tilt={tilt} rocks={rocks} />
+      <Land ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={wood} />
       <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={skin} />
       <SprayFx session={session} />
       <Film session={session} />
@@ -85,7 +92,7 @@ function Lights({ session }: With) {
     if (playing) target.position.set(surf.x, surf.y + 0.6, surf.z)
     else target.position.copy(BEACH).setY(BEACH.y + 0.9)
     sun.current.position.copy(target.position).addScaledVector(SUN, 25)
-    bounce.current.intensity = playing ? 2.8 : 3.9
+    bounce.current.intensity = 2.8
   }, Phase.light)
   return (
     <>
@@ -131,9 +138,9 @@ function Sea({ session, photo, foam }: With & { photo: THREE.Texture; foam: THRE
   return <primitive object={group} />
 }
 
-type LandProps = Parameters<typeof makeLand>[1]
-function Land(nature: LandProps) {
-  const { group } = useSystem((g) => makeLand(g, nature, quality.trees))
+function Land(files: NatureFiles) {
+  const gl = useThree((s) => s.gl)
+  const { group } = useSystem((g) => makeNature(gl, g, files, quality))
   return <primitive object={group} />
 }
 
@@ -149,7 +156,7 @@ function SurferActor({ session, figure, data, skin }: With & { figure: THREE.Gro
     surfer.environment = scene.environment
     eye.copy(camera.position)
     if (session.playing) surfer.update(session.dt, session.surf, session.tumble, session.time, eye)
-    else surfer.stand(session.real, session.time, BEACH, 0.12, eye)
+    else surfer.stand(session.real, session.time, BEACH, Math.PI + 0.12, eye)
   }, Phase.character)
   return <primitive object={group} />
 }

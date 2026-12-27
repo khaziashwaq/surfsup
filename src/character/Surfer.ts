@@ -20,6 +20,7 @@ export type SurferData = {
 const POP_TIME = 0.62
 const SHAKA_TIME = 2.6
 const BREEZE = new THREE.Vector3(1.1, 0.1, -2.6) // light offshore wind
+const ASHORE = new THREE.Vector3(-1.3, 0.1, 1.1) // on the sand it comes round the side of the face
 
 export class Surfer {
   readonly root = new THREE.Group() // on the water, aligned to the board
@@ -178,7 +179,7 @@ export class Surfer {
     this.pose = p
     this.wet = 0
     this.leash.mesh.visible = false
-    this.finish(dt, time, new THREE.Vector3(), 0)
+    this.finish(dt, time, new THREE.Vector3(), 0, ASHORE)
   }
 
   update(dt: number, surf: SurfPhysics, loose: Tumble, time: number, eye: THREE.Vector3) {
@@ -353,7 +354,7 @@ export class Surfer {
     }
   }
 
-  private finish(dt: number, time: number, velocity: THREE.Vector3, speed: number) {
+  private finish(dt: number, time: number, velocity: THREE.Vector3, speed: number, air = BREEZE) {
     const env = this.environment
     if (env && this.shaded[0].envMap !== env) for (const m of this.shaded) {
       m.envMap = env // its own copy, so it can be dimmed
@@ -377,7 +378,7 @@ export class Surfer {
     for (const x of this.balls) x.ball.c.copy(x.at).applyMatrix4(this.bones[x.bone].matrixWorld)
     this.hair.wet = this.wet
     // Hair lives in world space, so moving through the air streams it out by itself.
-    const wind = BREEZE.clone().multiplyScalar(speed ? 1 : 0.65).addScaledVector(velocity, -0.12)
+    const wind = air.clone().multiplyScalar(speed ? 1 : 0.65).addScaledVector(velocity, -0.12)
     wind.y += speed * 0.06
     this.hair.update(dt, this.headWorld, this.balls.map((x) => x.ball), wind, time)
   }
