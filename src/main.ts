@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 
 // Placeholder scene: proves the deploy pipeline and WebGL work. Not game code.
-document.querySelector('#build')!.textContent =
-  (import.meta.env.VITE_COMMIT ?? 'local').slice(0, 7)
+declare const __COMMIT__: string
+document.querySelector('#build')!.textContent = __COMMIT__
 
 const sky = new THREE.Color('#f7b98b')
 const scene = new THREE.Scene()

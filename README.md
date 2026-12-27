@@ -2,9 +2,8 @@
 
 A browser game about learning to surf.
 
-Every push builds and deploys to https://khaziashwaq.github.io/surfsup/
-
-One-time setup: Settings → Pages → Source → **GitHub Actions**.
+Vercel builds and deploys every push. One-time setup: import this repository at
+https://vercel.com/new and keep the detected Vite settings.
 
     npm install
     npm run dev

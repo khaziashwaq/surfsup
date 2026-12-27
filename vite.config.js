@@ -1,4 +1,8 @@
 import { defineConfig } from 'vite'
 
-// Relative base: the site is served from /surfsup/ on GitHub Pages, / locally.
-export default defineConfig({ base: './' })
+// Vercel sets VERCEL_GIT_COMMIT_SHA during its builds.
+export default defineConfig({
+  define: {
+    __COMMIT__: JSON.stringify((process.env.VERCEL_GIT_COMMIT_SHA ?? 'local').slice(0, 7)),
+  },
+})
