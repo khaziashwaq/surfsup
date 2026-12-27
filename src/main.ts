@@ -1,13 +1,9 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { Sim, clamp, lerp, openFace, smoothstep, type Mode } from './sim'
 import { SUN, SUN_COLOR, SUN_STRENGTH } from './light'
 import { makeSky } from './sky'
+import { makeComposer } from './post'
 import { Ocean, Whitewater } from './ocean'
 import { landHeight, makeLand, setWind } from './land'
 import { Surfer } from './surfer'
@@ -24,35 +20,11 @@ const low = location.search.includes('low') // for machines without a real graph
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(50, 1, 0.12, 4000)
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
-renderer.toneMapping = THREE.AgXToneMapping
-renderer.toneMappingExposure = 0.82
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = THREE.PCFShadowMap
 document.body.prepend(renderer.domElement)
 
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: low ? 0 : 4 }))
-composer.addPass(new RenderPass(scene, camera))
-composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.025, 0.35, 2.8))
-composer.addPass(new OutputPass())
-const grade = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uDunk: { value: 0 } },
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float uTime; uniform float uDunk; varying vec2 vUv;
-    void main() {
-      vec2 uv = vUv + uDunk * 0.012 * vec2(sin(vUv.y * 14.0 + uTime * 6.0), cos(vUv.x * 11.0 + uTime * 5.0));
-      vec3 c = texture2D(tDiffuse, uv).rgb;
-      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, 1.26);              // AgX is gentle: give back some colour
-      c = mix(c, c * c * (3.0 - 2.0 * c), 0.6); // and contrast
-      c *= mix(vec3(0.97, 1.0, 1.04), vec3(1.035, 1.0, 0.955), smoothstep(0.1, 0.8, l));
-      c = mix(c, vec3(0.42, 0.66, 0.68) * (0.6 + 0.6 * l), uDunk * 0.65);
-      c *= 1.0 - 0.32 * dot(vUv - 0.5, vUv - 0.5) * 1.6;
-      c += (fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 91.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.014;
-      gl_FragColor = vec4(c, 1.0);
-    }`,
-})
-composer.addPass(grade)
+const { composer, grade } = makeComposer(renderer, scene, camera, low ? 0 : 4)
 
 const sunLight = new THREE.DirectionalLight(SUN_COLOR, SUN_STRENGTH)
 sunLight.castShadow = true
@@ -63,13 +35,14 @@ Object.assign(sunLight.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, 
 // Light thrown back off the bright sand and sea, like a photographer's reflector.
 const bounce = new THREE.DirectionalLight('#fff2e2', 2.8)
 bounce.position.set(-0.45, 0.35, 1)
-scene.add(sunLight, sunLight.target, bounce)
+// Light thrown back up off the sand and water, under chins and arms.
+scene.add(sunLight, sunLight.target, bounce, new THREE.HemisphereLight('#000', '#d8c39c', 1.5))
 
 const texture = (name: string) => new THREE.TextureLoader().loadAsync(import.meta.env.BASE_URL + name)
 const [skyPhoto, foamTex, sand, trees, tilt, rocks, surfer] = await Promise.all([
   texture('sky.webp'), texture('foam.webp'), texture('sand.jpg'), texture('trees.webp'), texture('trees-tilt.webp'),
   new GLTFLoader().loadAsync(import.meta.env.BASE_URL + 'rocks.glb'),
-  Surfer.load(scene),
+  Surfer.load(scene, low ? 5 : touch ? 7 : 11),
 ]).catch((error) => {
   $('start').textContent = 'Could not load. Refresh to try again'
   throw error
@@ -371,9 +344,11 @@ renderer.setAnimationLoop((ms) => {
   spray.update(dt)
   if (playing) {
     updateCamera(real, time)
+    bounce.intensity = 2.8
     surfer.update(dt, sim, time, eye.copy(camera.position))
   } else {
     beachCamera(time)
+    bounce.intensity = 3.9
     surfer.stand(real, time, BEACH, 0.12, eye.copy(camera.position))
   }
   const w = sim.nearest

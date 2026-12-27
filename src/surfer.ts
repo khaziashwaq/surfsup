@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { Rig, mix, type Pose, type V3 } from './rig'
+import { Rig, Springs, mix, type Pose, type V3 } from './rig'
 import { BARREL, PRONE, PUSH, RIDE, SIT, STAND, TUCK, shaka } from './poses'
 import { Hair, type Ball } from './hair'
-import { makeBoard } from './board'
+import { Leash, makeBoard } from './board'
 import { shared } from './light'
 import { TURN_TIME, clamp, lerp, smoothstep, type Sim } from './sim'
 
@@ -31,6 +31,14 @@ export class Surfer {
   private morphs: THREE.Mesh[] = []
   private bones: Record<string, THREE.Object3D> = {}
   private skin: THREE.MeshPhysicalMaterial
+  private shorts: THREE.MeshStandardMaterial
+  private leash = new Leash()
+  private springs = new Springs()
+  private scene: THREE.Scene
+  private lastY = 0
+  private shaded: THREE.MeshStandardMaterial[] = [] // teeth, eyes and lashes: tucked away from most of the sky
+  private lift = 0
+  private load = 0 // how hard the wave is pushing up through his legs
   private pose: Pose = SIT
   private stroke = 0
   private bank = 0
@@ -39,33 +47,38 @@ export class Surfer {
   private wet = 0.35
   private headWorld = new THREE.Matrix4()
 
-  static async load(scene: THREE.Scene) {
+  static async load(scene: THREE.Scene, locks = 10) {
     const base = import.meta.env.BASE_URL
     const [gltf, meta, map] = await Promise.all([
       new GLTFLoader().loadAsync(`${base}surfer.glb`),
       fetch(`${base}surfer.json`).then((r) => r.json() as Promise<Meta>),
       new THREE.TextureLoader().loadAsync(`${base}skin.jpg`),
     ])
-    return new Surfer(scene, gltf.scene, meta, map)
+    return new Surfer(scene, gltf.scene, meta, map, locks)
   }
 
-  private constructor(scene: THREE.Scene, figure: THREE.Group, meta: Meta, map: THREE.Texture) {
+  private constructor(scene: THREE.Scene, figure: THREE.Group, meta: Meta, map: THREE.Texture, locks: number) {
     this.figure = figure
     map.flipY = false
     map.colorSpace = THREE.SRGBColorSpace
     map.anisotropy = 8
     this.skin = skinMaterial(map)
-    const shorts = new THREE.MeshStandardMaterial({ map: print(), roughness: 0.82, side: THREE.DoubleSide })
-    const teeth = new THREE.MeshPhysicalMaterial({ color: '#e9e2d3', roughness: 0.25 })
+    const shorts = this.shorts = new THREE.MeshStandardMaterial({ map: print(), bumpMap: folds(), bumpScale: 2.2, roughness: 0.82, side: THREE.DoubleSide })
+    const teeth = new THREE.MeshBasicMaterial({ color: '#b3a890' }) // lit by nothing in there; a flat warm ivory reads best
+    const lashes = new THREE.MeshStandardMaterial({ color: '#2a1a0f', roughness: 0.7, side: THREE.DoubleSide, envMapIntensity: 0.5 })
     figure.traverse((o) => {
       if ((o as THREE.Bone).isBone) this.bones[o.name] = o
       const m = o as THREE.SkinnedMesh
       if (!m.isSkinnedMesh) return
-      m.material = { body: this.skin, shorts, teeth }[m.name]!
-      m.castShadow = m.receiveShadow = m.name !== 'teeth'
+      m.material = { body: this.skin, shorts, teeth, lashes }[m.name]!
+      m.castShadow = m.name === 'body' || m.name === 'shorts'
+      m.receiveShadow = true
+      if (m.name === 'shorts') drawcord(m, this.bones)
       m.frustumCulled = false
       if (m.morphTargetInfluences) this.morphs.push(m)
     })
+    this.scene = scene
+    this.shaded.push(lashes)
     this.rig = new Rig(figure)
     this.head = this.bones.Head
     const headRest = new THREE.Vector3(...meta.head)
@@ -74,14 +87,15 @@ export class Surfer {
     for (const e of meta.eyes) {
       const eye = new THREE.Mesh(
         new THREE.SphereGeometry(meta.eyeRadius, 28, 20),
-        new THREE.MeshPhysicalMaterial({ map: eyeTex, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.03 }),
+        new THREE.MeshPhysicalMaterial({ map: eyeTex, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 0.22 }),
       )
+      this.shaded.push(eye.material)
       eye.position.set(...e).sub(headRest)
       eye.rotation.y = -Math.PI / 2
       this.head.add(eye)
     }
 
-    this.hair = new Hair(meta.roots, meta.rootNormals, headRest, meta.eyes[0][1], shared)
+    this.hair = new Hair(meta.roots, meta.rootNormals, headRest, meta.eyes[0][1], shared, locks)
     const ball = (bone: string, x: number, y: number, z: number, r: number) =>
       this.balls.push({ bone, at: new THREE.Vector3(x, y, z), ball: { c: new THREE.Vector3(), r } })
     const eyeUp = meta.eyes[0][1] - meta.head[1]
@@ -96,8 +110,13 @@ export class Surfer {
     ball('LeftShoulder', 0.05, -0.02, -0.005, 0.068)
     ball('RightShoulder', -0.05, -0.02, -0.005, 0.068)
 
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.043, 0.05, 20, 1, true), new THREE.MeshStandardMaterial({ color: '#16191b', roughness: 0.8, side: THREE.DoubleSide }))
+    cuff.position.copy(this.rig.restPosition('RightFoot')).sub(this.rig.restPosition('RightLeg')).add(new THREE.Vector3(0, 0.062, -0.012))
+    cuff.castShadow = true
+    this.bones.RightLeg.add(cuff)
+
     this.root.add(figure, this.board)
-    scene.add(this.root, this.hair.mesh)
+    scene.add(this.root, this.hair.mesh, this.leash.mesh)
   }
 
   /** Throw a shaka for a couple of seconds. */
@@ -116,7 +135,7 @@ export class Surfer {
   }
 
   /** On his feet: open the chest towards the viewer and hold the hand out beside his face, never across it. */
-  private standingShaka(p: Pose, time: number, eye: THREE.Vector3) {
+  private standingShaka(p: Pose, time: number, eye: THREE.Vector3, tall: number) {
     if (time > this.shakaUntil) return p
     const local = this.root.worldToLocal(eye.clone())
     const chest = Math.atan2(p.chestFront[0], p.chestFront[2])
@@ -126,7 +145,12 @@ export class Surfer {
     const f: V3 = [Math.sin(turn), 0.02, Math.cos(turn)]
     const y = p.hips[1] + 0.47
     const at: V3 = [p.hips[0] + f[2] * 0.4 + f[0] * 0.22, y, p.hips[2] - f[0] * 0.4 + f[2] * 0.22]
-    return this.withShaka({ ...p, chestFront: mix(p.chestFront, f, amount) }, time, eye, 'L', at)
+    // Stood tall, his other arm just hangs at his side, wherever he has turned to.
+    const hang: Pose['handR'] = {
+      ...STAND.handR, pos: [p.hips[0] - f[2] * 0.31 + f[0] * 0.05, 0.86, p.hips[2] + f[0] * 0.31 + f[2] * 0.05],
+      elbow: [-f[2] * 0.6 - f[0], 0, f[0] * 0.6 - f[2]], fingers: [f[0] * 0.2, -1, f[2] * 0.2], palm: [f[2], 0, -f[0]],
+    }
+    return this.withShaka({ ...p, chestFront: mix(p.chestFront, f, amount), handR: mix(p.handR, hang, amount * tall) }, time, eye, 'L', at)
   }
 
   /** Title screen: stood on the sand by his board. */
@@ -143,17 +167,20 @@ export class Surfer {
     const shift = Math.sin(time * 0.45)
     let p: Pose = {
       ...STAND,
-      hips: [0.04 + shift * 0.02, 1.015 + breath * 0.002, 0], hipUp: [0.1, 1, 0],
-      chestUp: [-0.03 - shift * 0.03, 1, -0.03 - breath * 0.012],
+      // Weight on the leg by the board, the other one loose.
+      hips: [-0.015 + shift * 0.008, 1.052 + breath * 0.002, 0.01], hipUp: [-0.07, 1, 0], hipFront: [0.16, 0, 1],
+      chestFront: [0.04, 0.05, 1], chestUp: [0.05 - shift * 0.015, 1, -0.05 - breath * 0.01],
       look: [-0.15 + Math.sin(time * 0.31) * 0.35, 0.04, 1],
       // Right hand hooked over the near rail.
-      handR: { ...STAND.handR, pos: [-0.33, 1.0, -0.015], elbow: [-0.5, 0, -1], fingers: [-0.8, -0.6, -0.05], palm: [-0.1, 0.1, -1], curl: [0.3, 0.16, 0.18, 0.2, 0.24] },
-      handL: { ...STAND.handL, pos: [0.32, 0.83, 0.03] },
-      footL: { ...STAND.footL, pos: [0.2, 0.085, 0.1] }, footR: { ...STAND.footR, pos: [-0.07, 0.085, -0.03] },
+      handR: { ...STAND.handR, pos: [-0.315, 1.13, 0.0], elbow: [-0.35, -1, -0.1], fingers: [-0.45, 0.25, -1], palm: [-1, 0, 0.35], curl: [0.35, 0.3, 0.32, 0.36, 0.4] },
+      handL: { ...STAND.handL, pos: [0.27, 0.86, 0.06] },
+      footL: { ...STAND.footL, pos: [0.15, 0.085, 0.13], knee: [0.3, 0, 1] }, footR: { ...STAND.footR, pos: [-0.085, 0.085, -0.02], knee: [-0.1, 0, 1] },
     }
     if (time % 9 > 2.2 && time % 9 < 2.3) this.throwShaka(time, 3)
     p = this.withShaka(p, time, eye, 'L', [0.36, 1.4, 0.3])
     this.pose = p
+    this.wet = 0
+    this.leash.mesh.visible = false
     this.finish(dt, time, new THREE.Vector3(), 0)
   }
 
@@ -178,10 +205,10 @@ export class Surfer {
     this.bank = lerp(this.bank, standing ? sim.turn * -0.5 : 0, 1 - Math.exp(-dt * 7))
     q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), this.bank))
     // At speed the nose planes up slightly.
-    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), standing ? -0.07 : prone ? -0.03 : 0.02 * Math.sin(time * 1.3)))
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), standing ? -0.07 : prone ? -0.03 : mode === 'sit' ? -0.15 + 0.02 * Math.sin(time * 1.3) : 0.02 * Math.sin(time * 1.3)))
     this.root.quaternion.slerp(q, mode === 'prone' && modeTime < TURN_TIME ? 1 : 1 - Math.exp(-dt * 13))
     const bob = mode === 'sit' || mode === 'prone' ? Math.sin(time * 1.6) * 0.012 : 0
-    this.root.position.set(sim.x, sim.y - (standing ? 0.02 : mode === 'sit' ? 0.06 : 0.035) + bob, sim.z)
+    this.root.position.set(sim.x, sim.y - (standing ? 0.02 : mode === 'sit' ? 0.015 : 0.035) + bob, sim.z)
     this.root.updateMatrixWorld()
 
     this.board.rotation.set(0, 0, 0)
@@ -189,8 +216,17 @@ export class Surfer {
     this.figure.position.set(0, 0, 0)
     this.figure.rotation.set(0, 0, 0)
 
+    // Legs soak up the wave: he sinks as it pushes and stretches as it falls away.
+    if (dt > 0) {
+      const up = clamp((sim.y - this.lastY) / dt, -4, 4)
+      const push = clamp((up - this.lift) / Math.max(dt, 0.008), -14, 14)
+      this.lift = lerp(this.lift, up, 1 - Math.exp(-dt * 14))
+      this.load = lerp(this.load, standing ? push : 0, 1 - Math.exp(-dt * 7))
+    }
+    this.lastY = sim.y
+
     let target: Pose
-    let ease = 9
+    let ease = 8
     if (standing) {
       const pop = mode === 'stand' ? modeTime / POP_TIME : 1
       target = this.ridePose(sim, time)
@@ -209,7 +245,7 @@ export class Surfer {
           handR: { ...STAND.handR, pos: [target.hips[0] * 0.4 - 0.12, 0.93, -0.36], elbow: [-0.4, -0.2, -1] } }, up)
         ease = 6
       }
-      target = this.standingShaka(target, time, eye)
+      target = this.standingShaka(target, time, eye, mode === 'done' ? smoothstep(0, 0.9, modeTime) : 0)
     } else if (prone) {
       target = this.paddlePose(dt, sim, time)
       ease = modeTime < TURN_TIME ? 7 : 16
@@ -221,24 +257,34 @@ export class Surfer {
       target = this.withShaka(target, time, eye, 'R', [-0.34, 0.86, 0.12])
       ease = 5
     }
-    this.pose = mix(this.pose, target, 1 - Math.exp(-dt * ease))
-    this.wet = tumbling ? 1 : lerp(this.wet, 0.3, 1 - Math.exp(-dt * 0.12))
+    this.pose = this.springs.step(this.pose, target, Math.min(dt, 0.1), ease * 1.7)
+    this.wet = tumbling ? 1 : lerp(this.wet, 0.42, 1 - Math.exp(-dt * 0.12))
     this.finish(dt, time, new THREE.Vector3(sim.vx, 0, sim.vz), sim.mode === 'stand' ? sim.speed : 0)
+    this.leash.update(this.root, this.board, this.bones.RightFoot, time, tumbling)
   }
 
   private ridePose(sim: Sim, time: number): Pose {
-    const s = sim.turn // +1 leaning to his left
+    const s = sim.turn // +1 leaning to his left (heels), -1 to his right (toes)
+    const heel = Math.max(0, s)
+    const toe = Math.max(0, -s)
     const fast = smoothstep(5, 9, sim.speed)
-    const p = mix(RIDE, BARREL, clamp((sim.inBarrel ? 0.9 : 0) + fast * 0.2 + Math.abs(s) * 0.35, 0, 1))
-    const w = Math.sin(time * 5.3) * 0.02 + Math.sin(time * 8.9) * 0.012
+    const p = mix(RIDE, BARREL, clamp((sim.inBarrel ? 0.9 : 0) + fast * 0.22 + Math.abs(s) * 0.3, 0, 1))
+    // Small corrections never stop: weight drifts between the feet and the hands balance it.
+    const drift = Math.sin(time * 1.7) * 0.6 + Math.sin(time * 2.9 + 1) * 0.4
+    const quick = Math.sin(time * 5.3) * 0.6 + Math.sin(time * 8.3) * 0.4
+    const sink = clamp(this.load * 0.012, -0.07, 0.13) + Math.abs(s) * 0.1
+    const steep = clamp(sim.slope, -0.2, 0.9)
     const add = (a: V3, x: number, y: number, z = 0): V3 => [a[0] + x, a[1] + y, a[2] + z]
     return {
       ...p,
-      hips: add(p.hips, s * 0.09, Math.sin(time * 4.1) * 0.01),
-      hipUp: add(p.hipUp, s * 0.28, 0), chestUp: add(p.chestUp, s * 0.4, 0), chestFront: add(p.chestFront, s * 0.35, 0),
-      look: add(p.look, s * 0.5, 0),
-      handL: { ...p.handL, pos: add(p.handL.pos, s * 0.24, w - Math.abs(s) * 0.1 + s * 0.1) },
-      handR: { ...p.handR, pos: add(p.handR.pos, s * 0.12, -w * 1.4 - s * 0.14) },
+      hips: add(p.hips, s * 0.1 + drift * 0.012, -sink, drift * 0.03 - steep * 0.07),
+      hipUp: add(p.hipUp, s * 0.3, 0, -steep * 0.15), hipFront: add(p.hipFront, heel * 0.25, 0, s * 0.35),
+      chestUp: add(p.chestUp, s * 0.42 + drift * 0.03, 0, -steep * 0.22 - sink * 0.8),
+      chestFront: add(p.chestFront, heel * 0.55 - toe * 0.1, -toe * 0.25 - sink * 0.6, s * 0.3),
+      // Eyes go first; the body follows them round the turn.
+      look: add(p.look, s * 0.75, -0.04 - toe * 0.1),
+      handL: { ...p.handL, pos: add(p.handL.pos, heel * 0.34 - toe * 0.12, quick * 0.022 + heel * 0.12 - toe * 0.2 - sink * 0.5, -Math.abs(s) * 0.08 + drift * 0.03) },
+      handR: { ...p.handR, pos: add(p.handR.pos, s * 0.1 - toe * 0.14, -quick * 0.026 + heel * 0.16 - toe * 0.42 - sink * 0.4, toe * 0.16 - drift * 0.03) },
     }
   }
 
@@ -284,6 +330,11 @@ export class Surfer {
   }
 
   private finish(dt: number, time: number, velocity: THREE.Vector3, speed: number) {
+    const env = this.scene.environment
+    if (env && this.shaded[0].envMap !== env) for (const m of this.shaded) {
+      m.envMap = env // its own copy, so it can be dimmed
+      m.needsUpdate = true
+    }
     this.rig.apply(this.pose)
     const b = Math.max(0, 1 - Math.abs(((time * 0.27 + 0.3 * Math.sin(time * 0.2)) % 1) - 0.5) * 30)
     for (const m of this.morphs) {
@@ -291,8 +342,12 @@ export class Surfer {
       m.morphTargetInfluences![1] = b
       m.morphTargetInfluences![2] = 0.8 * (1 - clamp(this.pose.smile * 2.5, 0, 1))
     }
-    this.skin.roughness = lerp(0.5, 0.3, this.wet)
-    this.skin.clearcoat = 0.15 + this.wet * 0.55
+    this.skin.roughness = lerp(0.56, 0.36, this.wet)
+    this.skin.clearcoat = this.wet * 0.66
+    this.skin.clearcoatNormalScale.setScalar(0.04 + this.wet)
+    this.skin.normalScale.setScalar(0.06 + this.wet * 0.12)
+    this.shorts.color.setScalar(lerp(1, 0.5, this.wet))
+    this.shorts.roughness = lerp(0.85, 0.45, this.wet)
     this.root.updateMatrixWorld(true)
     this.headWorld.copy(this.head.matrixWorld)
     for (const x of this.balls) x.ball.c.copy(x.at).applyMatrix4(this.bones[x.bone].matrixWorld)
@@ -311,21 +366,108 @@ export class Surfer {
 
 
 function skinMaterial(map: THREE.Texture) {
-  const m = new THREE.MeshPhysicalMaterial({ map, roughness: 0.45, clearcoat: 0.3, clearcoatRoughness: 0.35, specularIntensity: 0.7 })
-  // Light bleeding through skin: a soft red band where the sun's light falls away.
-  m.color.setRGB(1.05, 1.28, 1.4) // the photo runs red under a low sun
+  const film = droplets()
+  const m = new THREE.MeshPhysicalMaterial({
+    map, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.16, specularIntensity: 0.6,
+    normalMap: film, clearcoatNormalMap: film,
+  })
+  m.color.setRGB(1.0, 1.24, 1.36) // the photo runs red under a low sun
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <lights_fragment_end>',
       `#include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
+        // Light soaks into skin and spreads, red furthest, so shadows have soft warm edges.
         float sssN = dot(normal, directionalLights[0].direction);
-        float band = smoothstep(-0.45, 0.05, sssN) * (1.0 - smoothstep(0.05, 0.6, sssN));
-        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.32, 0.18) * directionalLights[0].color * band * 0.05;
+        vec3 wrap = vec3(0.34, 0.13, 0.08);
+        vec3 soft = clamp((vec3(sssN) + wrap) / (1.0 + wrap), 0.0, 1.0) - max(sssN, 0.0);
+        float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * max(dot(-normalize(vViewPosition), directionalLights[0].direction), 0.0);
+        reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * (max(soft, 0.0) * 0.1 + vec3(0.5, 0.2, 0.11) * rim * 0.2);
       #endif`,
     )
   }
   return m
+}
+
+/** Fine skin relief with beads of sea water on it, as a repeating surface tilt. */
+function droplets() {
+  const N = 256
+  const h = new Float32Array(N * N)
+  const bump = (x: number, y: number, r: number, k: number, stretch: number) => {
+    for (let j = -Math.ceil(r * stretch); j <= r * stretch; j++) for (let i = -Math.ceil(r); i <= r; i++) {
+      const d = (i / r) ** 2 + (j / (r * stretch)) ** 2
+      if (d < 1) {
+        const at = ((Math.round(y + j) + N) % N) * N + ((Math.round(x + i) + N) % N)
+        h[at] = Math.max(h[at], Math.sqrt(1 - d) * k * r)
+      }
+    }
+  }
+  for (let i = 0; i < 900; i++) bump(Math.random() * N, Math.random() * N, 2 + Math.random() * 5, 0.05, 1)
+  for (let i = 0; i < 110; i++) bump(Math.random() * N, Math.random() * N, 2 + 7 * Math.random() ** 2.5, 0.75, 1 + Math.random() * 0.6)
+  const data = new Uint8Array(N * N * 4)
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const at = (a: number, b: number) => h[((b + N) % N) * N + ((a + N) % N)]
+    const n = new THREE.Vector3(at(x - 1, y) - at(x + 1, y), at(x, y - 1) - at(x, y + 1), 2).normalize()
+    data.set([n.x * 127 + 128, n.y * 127 + 128, n.z * 127 + 128, 255], (y * N + x) * 4)
+  }
+  const t = new THREE.DataTexture(data, N, N)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.repeat.setScalar(11)
+  t.generateMipmaps = true
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.magFilter = THREE.LinearFilter
+  t.anisotropy = 4
+  t.needsUpdate = true
+  return t
+}
+
+/** Creases in the cloth: long soft folds falling from the waist and pulled across the lap. */
+function folds() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 512
+  const g = c.getContext('2d')!
+  g.fillStyle = '#808080'
+  g.fillRect(0, 0, 512, 512)
+  g.filter = 'blur(5px)'
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * 512
+    const y = Math.random() * 460
+    const lean = (Math.random() - 0.5) * 120
+    g.strokeStyle = `rgb(${Math.random() > 0.5 ? '255 255 255' : '0 0 0'} / ${0.1 + Math.random() * 0.22})`
+    g.lineWidth = 5 + Math.random() * 14
+    g.beginPath()
+    g.moveTo(x, y)
+    g.quadraticCurveTo(x + lean * 0.2, y + 60, x + lean, y + 90 + Math.random() * 110)
+    g.stroke()
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.flipY = false
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  return t
+}
+
+/** A tied cord at the front of the waistband. */
+function drawcord(shorts: THREE.SkinnedMesh, bones: Record<string, THREE.Object3D>) {
+  const p = shorts.geometry.attributes.position
+  let top = -1
+  for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i))
+  const at = new THREE.Vector3(0, top - 0.02, -1)
+  for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 0.03 && p.getY(i) > top - 0.05) at.z = Math.max(at.z, p.getZ(i))
+  const hips = new THREE.Vector3().setFromMatrixPosition(bones.Hips.matrixWorld)
+  const cord = new THREE.MeshStandardMaterial({ color: '#e6dcc4', roughness: 0.9 })
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+  const strings = [
+    [v(0, 0, 0.004), v(0.016, 0.012, 0.01), v(0.03, 0, 0.009), v(0.014, -0.006, 0.01), v(0, 0, 0.007)],
+    [v(0, 0, 0.004), v(-0.017, 0.01, 0.01), v(-0.029, -0.003, 0.009), v(-0.013, -0.007, 0.01), v(0, 0, 0.007)],
+    [v(0, 0, 0.006), v(0.008, -0.03, 0.012), v(0.013, -0.075, 0.015)],
+    [v(0, 0, 0.006), v(-0.006, -0.028, 0.012), v(-0.015, -0.09, 0.015)],
+  ]
+  for (const s of strings) {
+    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(s), 16, 0.0022, 6), cord)
+    m.position.copy(at).sub(hips)
+    m.castShadow = true
+    bones.Hips.add(m)
+  }
 }
 
 /** Boardshort fabric: faded navy with big hibiscus flowers. */
@@ -375,10 +517,10 @@ function print() {
   const spots = [[150, 260, 105], [430, 520, 120], [720, 250, 110], [900, 600, 115], [170, 780, 115], [620, 840, 105]]
   for (const [x, y, r] of spots) for (let i = 0; i < 4; i++) leaf(x, y, r * 1.05, i * 1.55 + x)
   spots.forEach(([x, y, r], i) => flower(x, y, r, i * 1.3, i % 2 ? '#e4694c' : '#ef8f5a'))
-  g.fillStyle = '#efe3c8'
-  g.fillRect(0, 0, 1024, 74)
-  g.fillStyle = 'rgb(20 50 60 / 0.35)'
-  g.fillRect(0, 70, 1024, 5)
+  g.fillStyle = '#123a4e'
+  g.fillRect(0, 0, 1024, 92)
+  g.fillStyle = 'rgb(240 228 200 / 0.5)'
+  for (let x = 0; x < 1024; x += 9) g.fillRect(x, 84, 5, 2)
   g.fillRect(0, 985, 1024, 4)
   for (let i = 0; i < 60000; i++) {
     g.fillStyle = `rgb(${Math.random() > 0.5 ? '255 255 255' : '0 0 0'} / 0.05)`
@@ -397,22 +539,26 @@ function iris() {
   c.width = 1024
   c.height = 512
   const g = c.getContext('2d')!
-  g.fillStyle = '#e8dfd6'
+  // The white of an eye is never white: pinker at the corners, shaded by the lid above.
+  const white = g.createRadialGradient(512, 256, 40, 512, 256, 190)
+  white.addColorStop(0, '#cfc6bc')
+  white.addColorStop(1, '#a8877a')
+  g.fillStyle = white
   g.fillRect(0, 0, 1024, 512)
   g.translate(512, 256)
   const r = 66
   const grad = g.createRadialGradient(0, 0, 0, 0, 0, r)
-  grad.addColorStop(0, '#7d6a3c')
-  grad.addColorStop(0.55, '#4f7a72')
-  grad.addColorStop(0.9, '#2c5156')
-  grad.addColorStop(1, '#14272b')
+  grad.addColorStop(0, '#6d5426')
+  grad.addColorStop(0.5, '#4d5c3a')
+  grad.addColorStop(0.86, '#33473c')
+  grad.addColorStop(1, '#101a18')
   g.fillStyle = grad
   g.beginPath()
   g.arc(0, 0, r, 0, 7)
   g.fill()
   for (let i = 0; i < 160; i++) {
     const a = Math.random() * 7
-    g.strokeStyle = `rgb(${Math.random() > 0.5 ? '200 215 190' : '15 40 42'} / 0.28)`
+    g.strokeStyle = `rgb(${Math.random() > 0.5 ? '190 185 130' : '18 26 16'} / 0.28)`
     g.beginPath()
     g.moveTo(Math.cos(a) * 26, Math.sin(a) * 26)
     g.lineTo(Math.cos(a) * r * 0.92, Math.sin(a) * r * 0.92)
@@ -422,6 +568,12 @@ function iris() {
   g.beginPath()
   g.arc(0, 0, 25, 0, 7)
   g.fill()
+  const lid = g.createLinearGradient(0, -95, 0, 60)
+  lid.addColorStop(0, 'rgb(30 14 8 / 0.92)')
+  lid.addColorStop(0.45, 'rgb(40 20 12 / 0.38)')
+  lid.addColorStop(1, 'rgb(40 20 12 / 0)')
+  g.fillStyle = lid
+  g.fillRect(-512, -256, 1024, 512)
   const t = new THREE.CanvasTexture(c)
   t.colorSpace = THREE.SRGBColorSpace
   return t

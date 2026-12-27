@@ -34,23 +34,28 @@ def target(name):
 M = 'macrodetails/'
 SHAPE = {
     M + 'caucasian-male-young': 0.62, M + 'asian-male-young': 0.2, M + 'african-male-young': 0.18,
-    M + 'universal-male-young-maxmuscle-minweight': 0.3,
-    M + 'universal-male-young-maxmuscle-averageweight': 0.28,
-    M + 'universal-male-young-averagemuscle-averageweight': 0.27,
-    M + 'universal-male-young-averagemuscle-minweight': 0.15,
+    M + 'universal-male-young-maxmuscle-minweight': 0.5,
+    M + 'universal-male-young-maxmuscle-averageweight': 0.3,
+    M + 'universal-male-young-averagemuscle-averageweight': 0.12,
+    M + 'universal-male-young-averagemuscle-minweight': 0.08,
     M + 'height/male-young-maxmuscle-averageweight-maxheight': 0.18,
     M + 'proportions/male-young-maxmuscle-averageweight-idealproportions': 0.6,
 }
+# His own face: strong jaw and cheekbones, eyes relaxed rather than wide.
+FACE = {'chin/chin-width-incr': 0.2, 'chin/chin-bones-incr': 0.3, 'chin/chin-prominent-incr': 0.15, 'mouth/mouth-scale-horiz-incr': 0.2}
+for s in 'lr':
+    FACE |= {f'eyes/{s}-eye-height2-decr': 0.3, f'eyes/{s}-eye-scale-decr': 0.2, f'cheek/{s}-cheek-bones-incr': 0.45, f'cheek/{s}-cheek-volume-decr': 0.4}
+SHAPE |= FACE
 for name, k in SHAPE.items(): V = V + target(name) * k
 
 U = 'expression/units/caucasian/'
 smile = sum(target(U + n) * k for n, k in {
-    'mouth-corner-puller': 1.0, 'mouth-part-later': 0.55, 'mouth-upward-retraction': 0.35, 'mouth-open': 0.12,
-    'eye-left-slit': 0.3, 'eye-right-slit': 0.3, 'eyebrows-left-up': 0.25, 'eyebrows-right-up': 0.25}.items())
+    'mouth-corner-puller': 1.15, 'mouth-part-later': 0.45, 'mouth-retraction': 0.3, 'mouth-upward-retraction': 0.25,
+    'eye-left-slit': 0.65, 'eye-right-slit': 0.65, 'eyebrows-left-extern-up': 0.2, 'eyebrows-right-extern-up': 0.2}.items())
 blink = target(U + 'eye-left-closure') + target(U + 'eye-right-closure')
 # At rest: lips together, corners lifted, eyes a little narrowed against the sun.
 warm = sum(target(U + n) * k for n, k in {
-    'mouth-corner-puller': 0.6, 'eye-left-slit': 0.4, 'eye-right-slit': 0.4, 'eyebrows-left-down': 0.15, 'eyebrows-right-down': 0.15}.items())
+    'mouth-corner-puller': 0.55, 'eye-left-slit': 0.3, 'eye-right-slit': 0.3, 'eyebrows-left-down': 0.15, 'eyebrows-right-down': 0.15}.items())
 MORPHS = {'smile': smile * 0.1, 'blink': blink * 0.1, 'warm': warm * 0.1}
 
 V *= 0.1  # decimetres to metres
@@ -105,15 +110,28 @@ bn = smooth_normals(V, body[:, :, 0])
 arm_x = 0.3
 cy = V[body[:, :, 0], 1]
 cx = np.abs(V[body[:, :, 0], 0])
-hidden = ((cy < WAIST - 0.045) & (cy > HEM + 0.06) & (cx < arm_x)).all(1)
+hidden = ((cy < WAIST - 0.012) & (cy > HEM + 0.06) & (cx < arm_x)).all(1)
 bodymesh = split(V, bn, body[~hidden])
 teeth = triangles(faces['helper-upper-teeth'] + faces['helper-lower-teeth'])
 teethmesh = split(V, smooth_normals(V, teeth[:, :, 0]), teeth)
 
+# How boxed-in each point is by the rest of the body: eye sockets, nostrils, under the jaw, armpits.
+bv = np.unique(body[:, :, 0])
+area_v = np.zeros(len(V)); tri = V[body[:, :, 0]]
+np.add.at(area_v, body[:, :, 0].reshape(-1), np.repeat(np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 6, 3))
+boxed = np.zeros(len(V))
+for part in np.array_split(bv, 60):
+    d = V[bv][None] - V[part][:, None]
+    r2 = (d ** 2).sum(-1) + 1e-9
+    near = np.clip(np.einsum('ijk,ik->ij', d, bn[part]) / np.sqrt(r2), 0, 1) * np.clip(-np.einsum('ijk,jk->ij', d, bn[bv]) / np.sqrt(r2), 0, 1)
+    a = area_v[bv][None] / np.pi
+    boxed[part] = (near * a / (r2 + a) * (r2 < 0.3 ** 2)).sum(1)
+boxed = np.clip(boxed, 0, 1)
+
 # ---- boardshorts: the clothing shell, loosened towards the hem ----
 tights = triangles(faces['helper-tights'])
 ty = V[tights[:, :, 0], 1]
-tights = tights[((ty < WAIST + 0.03) & (ty > HEM - 0.05)).all(1) & (np.abs(V[tights[:, :, 0], 0]) < arm_x).all(1)]
+tights = tights[(ty < WAIST).any(1) & (ty > HEM).any(1) & (np.abs(V[tights[:, :, 0], 0]) < arm_x).all(1)]
 P = V.copy()
 sn = smooth_normals(V, tights[:, :, 0])
 used = np.unique(tights[:, :, 0])
@@ -138,6 +156,10 @@ for v in used:
     ang = np.arctan2(out[2], out[0])
     P[v] += out * 0.005 * t * np.sin(ang * 5 + P[v, 1] * 18)
 P[used, 1] = np.clip(P[used, 1], HEM, WAIST)
+rim = used[V[used, 1] >= WAIST - 0.02]
+P[rim] += np.array([1, 0, 1]) * sn[rim] * 0.005
+P[used[V[used, 1] >= WAIST], 1] = WAIST  # straight waistband and hem
+P[used[V[used, 1] <= HEM], 1] = HEM
 sn2 = smooth_normals(P, tights[:, :, 0])
 shorts = split(P, sn2, tights)
 sp = shorts['pos']
@@ -150,7 +172,7 @@ shorts['joints'], shorts['weights'] = np.tile(keep, (len(sw), 1)), sw
 
 # ---- skin texture: position map in UV space, so features are painted in 3D ----
 S = 2048
-pos_map = np.zeros((S, S, 3)); nrm_map = np.zeros((S, S, 3)); covered = np.zeros((S, S), bool)
+pos_map = np.zeros((S, S, 3)); nrm_map = np.zeros((S, S, 3)); box_map = np.zeros((S, S)); covered = np.zeros((S, S), bool)
 for t in body:
     p, q = V[t[:, 0]], UV[t[:, 1]] * [S, -S] + [0, S]
     nn = bn[t[:, 0]]
@@ -165,7 +187,7 @@ for t in body:
     l2 = 1 - l0 - l1
     m = (l0 > -0.02) & (l1 > -0.02) & (l2 > -0.02)
     L = np.stack([l0[m], l1[m], l2[m]], 1)
-    pos_map[Y[m], X[m]] = L @ p; nrm_map[Y[m], X[m]] = L @ nn; covered[Y[m], X[m]] = True
+    pos_map[Y[m], X[m]] = L @ p; nrm_map[Y[m], X[m]] = L @ nn; box_map[Y[m], X[m]] = L @ boxed[t[:, 0]]; covered[Y[m], X[m]] = True
 
 def noise(shape, cell):
     n = rng.random((shape[0] // cell[0] + 2, shape[1] // cell[1] + 2))
@@ -196,9 +218,9 @@ tan *= 1 + pores[..., None] * 0.018
 # Eyebrows and stubble.
 ax = np.abs(X)
 t = (ax - (eye_c[0] - 0.0165)) / 0.047
-brow_y = eye_c[1] + 0.0215 + 0.007 * np.sin(np.clip(t, 0, 1) * 2.1) - 0.004 * np.clip(t, 0, 1) ** 3
-half = 0.0052 * (1 - 0.62 * np.clip(t, 0, 1))
-inside = ss(-0.03, 0.1, t) * (1 - ss(0.86, 1.02, t)) * (1 - ss(0.55, 1.15, np.abs(Y - brow_y) / half)) * face_front
+brow_y = eye_c[1] + 0.019 + 0.005 * np.sin(np.clip(t, 0, 1) * 2.1) - 0.005 * np.clip(t, 0, 1) ** 3
+half = 0.0044 * (1 - 0.6 * np.clip(t, 0, 1))
+inside = ss(-0.03, 0.1, t) * (1 - ss(0.86, 1.02, t)) * (1 - ss(0.4, 1.25, np.abs(Y - brow_y) / half)) * face_front * 0.62
 streak = noise((S, S), (3, 9)) * 0.6 + rng.random((S, S)) * 0.4
 brow = np.clip(inside * (0.55 + streak * 0.75), 0, 0.93)
 hair_col = np.array([0.20, 0.125, 0.07])
@@ -210,16 +232,20 @@ stub = np.clip(beard * (0.25 + 0.75 * (rng.random((S, S)) > 0.72)) * 0.42, 0, 1)
 stub = np.asarray(Image.fromarray((stub * 255).astype('uint8')).filter(ImageFilter.GaussianBlur(0.8))) / 255.0
 tan = tan * (1 - stub[..., None]) + np.array([0.24, 0.15, 0.09]) * stub[..., None]
 
+# Creases go warm and dark, as they do in real skin.
+tan *= 1 - ss(0.12, 0.95, box_map)[..., None] * (1 - 0.7 * ss(eye_c[1] - 0.09, eye_c[1] - 0.12, pos_map[..., 1]))[..., None] * np.array([0.52, 0.70, 0.74])
+
 # ---- hair roots ----
 hc = head['mixamorig:Head']
 def hairline(p):
     phi = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - (hc[2] + 0.005)))  # 0 = face, 180 = back
-    y = np.interp(phi, [0, 28, 48, 62, 78, 96, 115, 140, 180], [0.088, 0.084, 0.068, 0.045, 0.02, 0.005, -0.03, -0.055, -0.062])
+    y = np.interp(phi, [0, 28, 48, 62, 78, 96, 115, 140, 180], [0.080, 0.079, 0.064, 0.042, 0.018, 0.004, -0.03, -0.055, -0.062])
+    y = y + 0.0035 * np.sin(p[:, 0] * 420 + 1) + 0.002 * np.sin(p[:, 0] * 1130)
     return eye_c[1] + y * 0.92
 scalp3d = pos_map.reshape(-1, 3)
 is_scalp = (covered.reshape(-1) & (scalp3d[:, 1] > hairline(scalp3d)) & (scalp3d[:, 1] > chin)).reshape(S, S)
 sm = np.asarray(Image.fromarray((is_scalp * 255).astype('uint8')).filter(ImageFilter.GaussianBlur(9))) / 255.0
-sm = np.clip(sm * 1.2 - 0.1, 0, 1)[..., None] * 0.9
+sm = np.clip(sm * 1.2 - 0.1, 0, 1)[..., None] * 0.8
 tan = tan * (1 - sm) + np.array([0.17, 0.105, 0.06]) * (0.8 + 0.4 * streak[..., None]) * sm
 Image.fromarray((np.clip(tan, 0, 1) * 255).astype('uint8')).save(OUT / 'skin.jpg', quality=84)
 
@@ -230,6 +256,7 @@ cen = (a + b + c) / 3
 ok = (cen[:, 1] > hairline(cen)) & (cen[:, 1] > chin)
 outward = ((np.cross(b - a, c - a)) * (cen - (hc + [0, 0.09, 0.01]))).sum(1) > 0
 ear = (np.abs(cen[:, 0]) > np.percentile(np.abs(cen[ok & (cen[:, 1] > eye_c[1] + 0.03)][:, 0]), 99.5) + 0.002)
+area_all = area.copy()
 area = area * (ok & outward & ~ear)
 roots, normals = [], []
 cand = rng.choice(len(bt), 9000, p=area / area.sum())
@@ -240,6 +267,55 @@ for i in cand:  # rejection sampling keeps the strands evenly spread
     n = w @ bn[bt[i]]
     roots.append(p); normals.append(n / np.linalg.norm(n))
 print('hair roots', len(roots))
+
+# ---- lashes and brows: real hairs, each a thin tapered ribbon that moves with the skin under it ----
+hairs = []  # (vertex ids, weights, offsets from that skin point, widths)
+def ribbon(ids, w, path, width):
+    hairs.append((np.asarray(ids), np.asarray(w, float), np.asarray(path), width))
+for s in 'lr':
+    for which, n, length in ((2, 70, 0.0092), (1, 40, 0.005)):
+        f = np.array(faces[f'helper-{s}-eyelashes-{which}']).reshape(-1, 2)
+        pairs = np.unique(f, axis=0)
+        u, v = UV[pairs[:, 1]].T
+        v = v if which == 2 else -v
+        columns = [np.where(np.abs(u - c) < 0.0008)[0] for c in np.unique(np.round(u, 3))]
+        rootv = np.array([pairs[c[np.argmin(v[c])], 0] for c in columns if len(c) > 1])
+        tipv = np.array([pairs[c[np.argmax(v[c])], 0] for c in columns if len(c) > 1])
+        o = np.argsort(np.abs(V[rootv, 0])); rootv, tipv = rootv[o], tipv[o]
+        for k in range(n):
+            t = (k + rng.random()) / n * (len(rootv) - 1.001); i = int(t); fr = t - i
+            root = V[rootv[i]] * (1 - fr) + V[rootv[i + 1]] * fr
+            tip = V[tipv[i]] * (1 - fr) + V[tipv[i + 1]] * fr
+            d = tip - root; d[0] += (V[rootv].mean(0)[0] - root[0]) * -0.25; d += rng.normal(0, 0.0008, 3); d /= np.linalg.norm(d)
+            L_ = length * (0.7 + 0.5 * rng.random()) * (0.6 + 0.4 * np.sin(np.pi * min(1, t / len(rootv) * 0.8 + 0.25)))
+            curl = np.array([0, 1 if which == 2 else -0.6, 0])
+            ribbon([rootv[i], rootv[i + 1]], [1 - fr, fr], [d * L_ * q + curl * L_ * 0.35 * q * q for q in (0, 0.35, 0.7, 1)], 0.00042)
+face_t = np.where((np.abs(cen[:, 1] - eye_c[1] - 0.022) < 0.02) & (cen[:, 2] > eye_c[2] - 0.05))[0]
+for i in rng.choice(face_t, 9000, p=area_all[face_t] / area_all[face_t].sum()):
+    q = np.sort(rng.random(2)); w = np.array([q[0], q[1] - q[0], 1 - q[1]]); p = w @ V[bt[i]]
+    t = (abs(p[0]) - (eye_c[0] - 0.0165)) / 0.047
+    if not 0 < t < 1: continue
+    mid = eye_c[1] + 0.019 + 0.005 * np.sin(t * 2.1) - 0.005 * t ** 3
+    if rng.random() > (1 - abs(p[1] - mid) / (0.0044 * (1 - 0.6 * t))) * 1.3 * min(1, t * 6 + 0.3): continue
+    n = w @ bn[bt[i]]; sx = np.sign(p[0])
+    d = np.array([sx * (0.35 + 0.9 * t), 0.95 - 1.25 * t + (mid - p[1]) * 90, 0]) + rng.normal(0, 0.15, 3)
+    d -= n * (d @ n); d /= np.linalg.norm(d); L_ = 0.0058 * (0.7 + 0.5 * rng.random())
+    ribbon(bt[i], w, [n * 0.0002 + d * L_ * q + n * L_ * 0.55 * q * (1 - q * 0.8) for q in (0, 0.5, 1)], 0.0003)
+lp, ln, li, lsrc = [], [], [], []
+for h, (ids, w, path, width) in enumerate(hairs):
+    base = w @ V[ids]; n = w @ bn[ids] if np.linalg.norm(bn[ids]) > 0 else np.array([0, 0, 1.0]); n = n / (np.linalg.norm(n) + 1e-9)
+    side = np.cross(path[-1] - path[0], n + [0, 0, 0.5]); side /= np.linalg.norm(side) + 1e-9
+    k0 = len(lp)
+    for j, q in enumerate(path):
+        ww = width * (1 - 0.85 * j / (len(path) - 1))
+        for sgn in (-0.5, 0.5): lp.append(base + q + side * ww * sgn); ln.append(n); lsrc.append(h)
+        if j: a_ = k0 + j * 2; li += [a_ - 2, a_ - 1, a_, a_ - 1, a_ + 1, a_]
+lsrc = np.array(lsrc)
+headj = [b.split(':')[1] for b in order].index('Head')
+print('lash and brow hairs', len(hairs))
+lashes = dict(pos=np.array(lp), nrm=np.array(ln), uv=np.zeros((len(lp), 2)), joints=np.tile([headj, 0, 0, 0], (len(lp), 1)),
+              weights=np.tile([1.0, 0, 0, 0], (len(lp), 1)), idx=np.array(li),
+              morph=lambda d: np.array([w @ d[ids] for ids, w, _, _ in hairs])[lsrc])
 
 # ---- glb ----
 blob, views, accs = bytearray(), [], []
@@ -259,7 +335,7 @@ for b in order:
     nodes.append({'name': b.split(':')[1], 'translation': (head[b] - (head[par] if par else 0)).tolist(),
                   'children': [nodes_of[c] for c in order if rig[c]['parent'] == b]})
     if not nodes[-1]['children']: del nodes[-1]['children']
-for name, m in {'body': bodymesh, 'shorts': shorts, 'teeth': teethmesh}.items():
+for name, m in {'body': bodymesh, 'shorts': shorts, 'teeth': teethmesh, 'lashes': lashes}.items():
     prim = {'attributes': {
         'POSITION': acc(f32(m['pos']), 'VEC3', 5126, 34962, True), 'NORMAL': acc(f32(m['nrm']), 'VEC3', 5126, 34962),
         'TEXCOORD_0': acc(f32(m['uv'] * [1, -1] + [0, 1]) if name != 'shorts' else f32(m['uv']), 'VEC2', 5126, 34962),
@@ -267,7 +343,7 @@ for name, m in {'body': bodymesh, 'shorts': shorts, 'teeth': teethmesh}.items():
         'indices': acc(np.asarray(m['idx'], '<u2'), 'SCALAR', 5123, 34963), 'material': len(meshes)}
     mesh = {'name': name, 'primitives': [prim]}
     if name != 'shorts':
-        prim['targets'] = [{'POSITION': acc(f32(d[m['src']]), 'VEC3', 5126, 34962, True)} for d in MORPHS.values()]
+        prim['targets'] = [{'POSITION': acc(f32(m['morph'](d) if 'morph' in m else d[m['src']]), 'VEC3', 5126, 34962, True)} for d in MORPHS.values()]
         mesh['extras'] = {'targetNames': list(MORPHS)}; mesh['weights'] = [0] * len(MORPHS)
     meshes.append(mesh)
     nodes.append({'name': name, 'mesh': len(meshes) - 1, 'skin': 0})
@@ -275,7 +351,7 @@ ibm = np.tile(np.eye(4), (len(order), 1, 1))
 for i, b in enumerate(order): ibm[i, 3, :3] = -head[b]
 gltf = {'asset': {'version': '2.0', 'copyright': 'CC0, based on MakeHuman (makehumancommunity.org)'}, 'scene': 0,
         'scenes': [{'nodes': [0] + list(range(len(order), len(nodes)))}], 'nodes': nodes, 'meshes': meshes,
-        'materials': [{'name': n} for n in ('body', 'shorts', 'teeth')],
+        'materials': [{'name': n} for n in ('body', 'shorts', 'teeth', 'lashes')],
         'skins': [{'joints': list(range(len(order))), 'inverseBindMatrices': acc(f32(ibm.reshape(-1, 16)), 'MAT4', 5126), 'skeleton': 0}],
         'accessors': accs, 'bufferViews': views, 'buffers': [{'byteLength': 0}]}
 while len(blob) % 4: blob.append(0)

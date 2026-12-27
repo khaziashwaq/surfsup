@@ -1,8 +1,7 @@
 import * as THREE from 'three'
 
 const NODES = 11
-const FACE = 0.072 // half-width kept clear of hair
-const CARDS = 6 // ribbons drawn around each simulated strand
+const FACE = 0.08 // half-width kept clear of hair
 
 export type Ball = { c: THREE.Vector3; r: number }
 
@@ -25,7 +24,13 @@ export class Hair {
   private grow: THREE.Vector3[]
   readonly uniforms: Record<string, THREE.IUniform>
 
-  constructor(roots: number[][], normals: number[][], headRest: THREE.Vector3, eyeY: number, uniforms: Record<string, THREE.IUniform>) {
+  constructor(roots: number[][], normals: number[][], headRest: THREE.Vector3, eyeY: number, uniforms: Record<string, THREE.IUniform>, cards = 10) {
+    if (cards < 10) {
+      // Phones simulate half the strands and draw twice as many locks on each.
+      roots = roots.filter((_, i) => i % 2)
+      normals = normals.filter((_, i) => i % 2)
+      cards *= 2
+    }
     this.n = roots.length
     this.brow = eyeY - headRest.y + 0.05
     this.p = new Float32Array(this.n * NODES * 4)
@@ -39,7 +44,7 @@ export class Hair {
       const r = roots[i]
       const side = Math.sign(r[0] - 0.012) || 1
       const top = THREE.MathUtils.smoothstep(r[1], eyeY + 0.05, eyeY + 0.12)
-      const d = new THREE.Vector3(side * (0.25 + 0.75 * top), -0.55 + 0.25 * top, -0.5 - 0.15 * top)
+      const d = new THREE.Vector3(side * (0.2 + 0.6 * top), -0.7 + 0.25 * top, -0.5 - 0.15 * top)
       return d.addScaledVector(n, -d.dot(n) * 0.9).normalize().addScaledVector(n, 0.2 - 0.12 * top).normalize()
     })
     for (let i = 0; i < this.n; i++) {
@@ -52,86 +57,127 @@ export class Hair {
     this.tex = new THREE.DataTexture(this.p, NODES, this.n, THREE.RGBAFormat, THREE.FloatType)
     this.tex.needsUpdate = true
 
+    // Each drawn lock blends three neighbouring simulated strands, so hair fills the space between them.
+    const near = this.roots.map((r, i) => {
+      const side = roots[i][0] < 0.012
+      return this.roots
+        .map((q, j) => ({ j, d: q.distanceToSquared(r) }))
+        .filter(({ j }) => j !== i && roots[j][0] < 0.012 === side)
+        .sort((x, y) => x.d - y.d)
+        .slice(0, 5)
+        .map(({ j }) => j)
+    })
+    const locks = this.n * cards
     const geo = new THREE.InstancedBufferGeometry()
     const pos: number[] = []
     const idx: number[] = []
-    const sub = (NODES - 1) * 2
+    const sub = 18
     for (let j = 0; j <= sub; j++) pos.push(-1, j / sub, 0, 1, j / sub, 0)
     for (let j = 0; j < sub; j++) idx.push(j * 2, j * 2 + 1, j * 2 + 2, j * 2 + 1, j * 2 + 3, j * 2 + 2)
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
     geo.setIndex(idx)
-    geo.instanceCount = this.n * CARDS
-    const seed = new Float32Array(this.n * CARDS * 4)
-    for (let i = 0; i < seed.length; i++) seed[i] = Math.random()
-    for (let i = 0; i < this.n * CARDS; i++) seed[i * 4] = i % this.n
+    geo.instanceCount = locks
+    const seed = new Float32Array(locks * 4)
+    const guide = new Float32Array(locks * 3)
+    const share = new Float32Array(locks * 3)
+    for (let i = 0; i < locks; i++) {
+      const g = i % this.n
+      const u = Math.random() * 0.5
+      const v = Math.random() * 0.5
+      guide.set([g, near[g][Math.floor(Math.random() * 3)] ?? g, near[g][2 + Math.floor(Math.random() * 3)] ?? g], i * 3)
+      share.set([1 - u - v, u, v], i * 3)
+      // Fine short hairs soften the hairline.
+      const edge = THREE.MathUtils.smoothstep(roots[g][2] - headRest.z, 0.075, 0.1)
+      seed.set([Math.random(), Math.random(), Math.random(), edge * Math.random()], i * 4)
+    }
+    geo.setAttribute('aGuide', new THREE.InstancedBufferAttribute(guide, 3))
+    geo.setAttribute('aShare', new THREE.InstancedBufferAttribute(share, 3))
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4))
 
     this.uniforms = { ...uniforms, uNodes: { value: this.tex }, uStrands: { value: strandTexture() }, uWet: { value: 0 }, uHead: { value: new THREE.Vector3() } }
+    const vertexShader = /* glsl */ `
+      uniform highp sampler2D uNodes;
+      uniform vec3 uHead;
+      uniform float uWet;
+      attribute vec4 aSeed; attribute vec3 aGuide; attribute vec3 aShare;
+      varying vec3 vT; varying vec3 vP; varying vec2 vUv; varying vec3 vSeed; varying vec3 vOut;
+      void strand(float row, float t, float w, inout vec3 p, inout vec3 T) {
+        float f = t * ${(NODES - 1).toFixed(1)}; float i = min(floor(f), ${(NODES - 2).toFixed(1)}); f -= i;
+        int r = int(row + 0.5), k = int(i);
+        vec3 a = texelFetch(uNodes, ivec2(max(k - 1, 0), r), 0).xyz, b = texelFetch(uNodes, ivec2(k, r), 0).xyz;
+        vec3 c = texelFetch(uNodes, ivec2(k + 1, r), 0).xyz, d = texelFetch(uNodes, ivec2(min(k + 2, ${NODES - 1}), r), 0).xyz;
+        vec3 m1 = c - a, m2 = 2.0 * a - 5.0 * b + 4.0 * c - d, m3 = 3.0 * (b - c) + d - a;
+        p += w * (b + 0.5 * f * (m1 + f * (m2 + f * m3)));
+        T += w * (m1 + f * (2.0 * m2 + f * 3.0 * m3));
+      }
+      void main() {
+        float t = position.y * (1.0 - 0.45 * aSeed.w);
+        // Tips gather into locks, tighter when wet.
+        vec3 w = mix(aShare, vec3(1.0, 0.0, 0.0), smoothstep(0.1, 1.0, t) * mix(0.55, 0.92, uWet));
+        vec3 p = vec3(0.0), T = vec3(0.0);
+        strand(aGuide.x, t, w.x, p, T); strand(aGuide.y, t, w.y, p, T); strand(aGuide.z, t, w.z, p, T);
+        T = normalize(T + 1e-5);
+        vec3 outw = normalize(p - uHead), V = normalize(cameraPosition - p);
+        vec3 side = normalize(cross(T, mix(outw, V, 0.45) + 1e-4)), nn = cross(side, T);
+        // Loose salt-water waves, and a few strays.
+        float stray = smoothstep(0.93, 1.0, aSeed.z) * (1.0 - uWet), curl = 1.0 - 0.65 * uWet;
+        float ph = aGuide.x * 0.37 + aSeed.x * 1.3;
+        float wave = sin(t * 11.0 + ph) * 0.0115 * smoothstep(0.12, 0.7, t) * curl + sin(t * 27.0 + ph * 5.0) * 0.0018 * t * curl;
+        float spread = (0.003 + 0.012 * t + stray * 0.022 * t) * (1.0 - 0.6 * uWet);
+        p += side * ((aSeed.x - 0.5) * 2.0 * spread + wave) + nn * ((aSeed.y - 0.35) * 1.7 * spread + cos(t * 10.0 + ph) * 0.008 * t * curl);
+        float taper = smoothstep(0.0, 0.12, t + 0.05) * (1.0 - 0.6 * smoothstep(0.45, 1.0, position.y));
+        p += side * position.x * mix(0.0105, 0.005, max(stray, aSeed.w)) * taper * (1.0 - 0.35 * uWet);
+        vT = T; vP = p; vUv = vec2((position.x * 0.5 + 0.5) * 0.25 + floor(aSeed.z * 3.99) * 0.25, position.y);
+        vSeed = vec3(aSeed.xy, t); vOut = normalize(outw + nn * 0.35 + side * position.x * 0.35);
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+      }`
     this.mesh = new THREE.Mesh(
       geo,
       new THREE.ShaderMaterial({
         side: THREE.DoubleSide,
         alphaToCoverage: true,
         uniforms: this.uniforms,
-        vertexShader: /* glsl */ `
-          uniform highp sampler2D uNodes;
-          uniform vec3 uHead;
-          uniform float uWet;
-          attribute vec4 aSeed;
-          varying vec3 vT; varying vec3 vP; varying vec2 vUv; varying float vS; varying vec3 vOut;
-          vec3 node(float t) {
-            float f = t * ${(NODES - 1).toFixed(1)}; float i = min(floor(f), ${(NODES - 2).toFixed(1)}); f -= i;
-            int r = int(aSeed.x + 0.5);
-            vec3 a = texelFetch(uNodes, ivec2(max(int(i) - 1, 0), r), 0).xyz, b = texelFetch(uNodes, ivec2(int(i), r), 0).xyz;
-            vec3 c = texelFetch(uNodes, ivec2(int(i) + 1, r), 0).xyz, d = texelFetch(uNodes, ivec2(min(int(i) + 2, ${NODES - 1}), r), 0).xyz;
-            return b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)));
-          }
-          void main() {
-            float t = position.y;
-            vec3 p = node(t), T = normalize(node(min(t + 0.03, 1.0)) - node(max(t - 0.03, 0.0)) + 1e-5);
-            vec3 outw = normalize(p - uHead);
-            vec3 V = normalize(cameraPosition - p);
-            vec3 side = normalize(cross(T, mix(outw, V, 0.55)));
-            vec3 nn = cross(side, T);
-            // Loose salt-water waves, and each ribbon sits slightly apart from its strand.
-            float ph = aSeed.y * 6.28;
-            float wave = sin(t * (9.0 + aSeed.z * 2.5) + aSeed.x * 0.9 + ph * 0.12) * 0.0095 * smoothstep(0.1, 0.6, t) * (1.0 - 0.6 * uWet);
-            float spread = (0.005 + 0.013 * t) * (1.0 - 0.55 * uWet);
-            p += side * ((aSeed.y - 0.5) * 2.0 * spread + wave) + nn * ((aSeed.z - 0.5) * 1.6 * spread + wave * 0.6);
-            float w = 0.0062 * (0.75 + 0.5 * aSeed.w) * (1.0 - 0.5 * t);
-            p += side * position.x * w;
-            vT = T; vP = p; vUv = vec2((position.x * 0.5 + 0.5) * 0.25 + floor(aSeed.w * 4.0) * 0.25, t); vS = aSeed.y; vOut = normalize(outw + nn * 0.4);
-            gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
-          }`,
+        vertexShader,
         fragmentShader: /* glsl */ `
-          uniform sampler2D uStrands; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uGroundCol; uniform float uWet;
-          varying vec3 vT; varying vec3 vP; varying vec2 vUv; varying float vS; varying vec3 vOut;
+          uniform sampler2D uStrands; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform vec3 uGroundCol; uniform float uWet; uniform vec3 uHead;
+          varying vec3 vT; varying vec3 vP; varying vec2 vUv; varying vec3 vSeed; varying vec3 vOut;
           void main() {
             vec4 s = texture2D(uStrands, vUv);
-            float a = s.a * smoothstep(1.0, 0.8, vUv.y + (s.g - 0.5) * 0.3);
-            a = clamp((a - 0.42) / max(fwidth(a), 0.08) + 0.5, 0.0, 1.0);
-            if (a < 0.05) discard;
-            vec3 T = normalize(vT + (s.g - 0.5) * 0.12), V = normalize(cameraPosition - vP), L = uSunDir;
-            // Brown at the root, bleached by the sun towards the tips.
-            float tip = smoothstep(0.05, 0.85, vUv.y + (vS - 0.5) * 0.5);
-            vec3 base = mix(vec3(0.10, 0.058, 0.032), vec3(0.46, 0.31, 0.165), tip) * (0.55 + 0.9 * s.r);
-            base = mix(base, vec3(0.60, 0.44, 0.25), step(0.82, vS) * tip * 0.6);
-            base *= mix(1.0, 0.42, uWet);
-            float tl = dot(T, L), tv = dot(T, V);
-            float dif = sqrt(max(0.0, 1.0 - tl * tl));
-            float face = clamp(dot(vOut, L) * 0.6 + 0.45, 0.0, 1.0);
+            float a = s.a * smoothstep(1.0, 0.72, vUv.y + (s.g - 0.5) * 0.45);
+            // From further off the gaps close up, so it stays a full head of hair.
+            float far = smoothstep(0.02, 0.07, fwidth(vUv.x));
+            a = clamp((a - mix(0.40, 0.2, far)) / max(fwidth(a), 0.12) + 0.5, 0.0, 1.0);
+            if (a < 0.08) discard;
+            float id = s.g - 0.5, t = vSeed.z;
+            vec3 T = normalize(vT + vOut * id * 0.25), V = normalize(cameraPosition - vP), L = uSunDir;
+            // Brown at the root, bleached by salt and sun towards the tips, no two strands alike.
+            float tip = smoothstep(0.12, 0.95, t + (vSeed.x - 0.5) * 0.18 + id * 0.35);
+            vec3 base = mix(vec3(0.045, 0.024, 0.012), vec3(0.27, 0.138, 0.055), tip);
+            base = mix(base, vec3(0.56, 0.35, 0.155), smoothstep(0.62, 1.1, vSeed.x * 0.45 + 0.28 + id) * tip * 0.7);
+            base *= mix(0.72 + 0.5 * s.r, 0.30 + 0.12 * s.r, uWet);
+            // Locks underneath sit in the shade of the ones on top.
+            float layer = mix(0.58, 1.0, smoothstep(0.05, 0.7, vSeed.y)) * mix(0.62, 1.0, smoothstep(0.0, 0.25, t));
+            float under = smoothstep(-0.75, 0.25, vOut.y + 0.35);
+            float tl = dot(T, L);
+            float dif = sqrt(max(0.0, 1.0 - tl * tl)) * clamp(dot(vOut, L) * 0.65 + 0.38, 0.0, 1.0);
             vec3 H = normalize(L + V);
-            float h1 = dot(T, H) + 0.09 + (s.g - 0.5) * 0.2, h2 = dot(T, H) - 0.12 + (s.g - 0.5) * 0.3;
-            float s1 = pow(sqrt(max(0.0, 1.0 - h1 * h1)), mix(90.0, 160.0, uWet)), s2 = pow(sqrt(max(0.0, 1.0 - h2 * h2)), 22.0);
-            float back = pow(max(dot(-V, L), 0.0), 5.0);
-            float ao = mix(0.5, 1.0, smoothstep(0.0, 0.35, vUv.y)) ;
-            vec3 col = base * (uSunCol * dif * face * 0.42 + mix(uGroundCol, uSkyCol, vOut.y * 0.5 + 0.5) * 0.9 + vec3(0.42, 0.38, 0.33) * max(vOut.z * 0.7 + 0.3, 0.0));
-            col += uSunCol * face * (s1 * mix(0.055, 0.16, uWet) + s2 * base * 0.45);
-            col += uSunCol * base * back * 0.22; // sun glowing through from behind
-            gl_FragColor = vec4(col * ao, a);
+            float h1 = dot(T, H) + 0.10 + id * 0.16, h2 = dot(T, H) - 0.13 + id * 0.26, lit = clamp(dot(vOut, L) * 0.8 + 0.4, 0.0, 1.0);
+            float s1 = pow(sqrt(max(0.0, 1.0 - h1 * h1)), mix(70.0, 220.0, uWet)), s2 = pow(sqrt(max(0.0, 1.0 - h2 * h2)), 16.0);
+            float back = pow(max(dot(-V, L), 0.0), 4.0) * (1.0 - 0.6 * layer * 0.5);
+            vec3 col = base * (uSunCol * dif * 0.46 * layer + mix(uGroundCol, uSkyCol, vOut.y * 0.5 + 0.5) * 0.8 * layer * (0.45 + 0.55 * under) + vec3(0.40, 0.36, 0.31) * max(vOut.z * 0.7 + 0.3, 0.0) * layer);
+            col += uSunCol * lit * layer * (s1 * mix(0.022, 0.055, uWet) * (0.4 + 1.2 * s.r) + s2 * base * 0.4);
+            col += uSunCol * base * back * 0.30; // sun glowing through from behind
+            gl_FragColor = vec4(col, a);
           }`,
       }),
     )
+    this.mesh.castShadow = true
+    this.mesh.customDepthMaterial = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: this.uniforms,
+      vertexShader,
+      fragmentShader: 'uniform sampler2D uStrands; varying vec2 vUv; void main() { if (texture2D(uStrands, vUv).a < 0.4 || vUv.y > 0.9) discard; gl_FragColor = vec4(1.0); }',
+    })
     this.mesh.frustumCulled = false
   }
 
@@ -159,6 +205,16 @@ export class Hair {
         }
         root.toArray(from, i * 3)
       }
+      // After a dropped frame, carry the hair along with the head instead of whipping it.
+      const skip = dt > 0.066 ? 1 - 0.066 / dt : 0
+      if (skip) for (let k = 0; k < 3; k++) {
+        const jump = (root.getComponent(k) - from[i * 3 + k]) * skip
+        from[i * 3 + k] += jump
+        for (let j = 0; j < NODES; j++) {
+          p[o + j * 4 + k] += jump
+          prev[o + j * 4 + k] += jump
+        }
+      }
       for (let s = 0; s < steps; s++) {
         const gust = 0.7 + 0.45 * Math.sin(time * 1.9 + this.roots[i].x * 9) + 0.25 * Math.sin(time * 5.3 + this.roots[i].x * 30 + this.roots[i].y * 20)
         const f0 = (s + 1) / steps // move the root smoothly through the frame
@@ -177,7 +233,7 @@ export class Hair {
             prev[a + k] = cur
           }
           // Roots stand up from the scalp; the hold fades quickly down the strand.
-          const hold = j === 1 ? 0.55 : j === 2 ? 0.16 : j === 3 ? 0.04 : 0
+          const hold = j === 1 ? 0.45 : j === 2 ? 0.1 : j === 3 ? 0.02 : 0
           if (hold) for (let k = 0; k < 3; k++) p[a + k] += (p[q + k] + g.getComponent(k) * seg - p[a + k]) * hold
           for (const b of balls) {
             const dx = p[a] - b.c.x
@@ -198,14 +254,28 @@ export class Hair {
           const oz = p[a + 2] - e[14]
           const ahead = ox * e[8] + oy * e[9] + oz * e[10]
           const above = ox * e[4] + oy * e[5] + oz * e[6]
-          if (ahead > 0.045 && above > -0.16 && above < this.brow) {
+          if (ahead > 0.035 && above > -0.16 && above < this.brow) {
             const across = ox * e[0] + oy * e[1] + oz * e[2]
             const part = this.roots[i].x < 0.012 ? -1 : 1
-            const gap = FACE - across * part
+            const gap = Math.min(FACE, Math.abs(this.roots[i].x) + 0.009 * j) - across * part
+            const firm = Math.min(1, (ahead - 0.035) / 0.025) * 0.5
             if (gap > 0) for (let k = 0; k < 3; k++) {
-              const move = e[k] * part * gap * 0.35
+              const move = e[k] * part * gap * firm
               p[a + k] += move
               prev[a + k] += move
+            }
+          }
+          // A strand resists kinking: each piece leans towards the line of the one before.
+          // Past a right angle it pushes back hard, so locks can never knot.
+          if (j > 1) {
+            const b = q - 4
+            const along = (p[a] - p[q]) * (p[q] - p[b]) + (p[a + 1] - p[q + 1]) * (p[q + 1] - p[b + 1]) + (p[a + 2] - p[q + 2]) * (p[q + 2] - p[b + 2])
+            const fold = Math.min(1, Math.max(0, 0.55 - along / (seg * seg)))
+            const stiff = (j > 2 ? 0.018 : 0) + 0.45 * fold
+            for (let k = 0; k < 3; k++) {
+              const move = (2 * p[q + k] - p[b + k] - p[a + k]) * stiff
+              p[a + k] += move
+              prev[a + k] += move * 0.9
             }
           }
           const dx = p[a] - p[q]
@@ -234,21 +304,23 @@ function rand(i: number) {
 
 /** Four tufts of fine strands. r: brightness, g: random, a: coverage. */
 function strandTexture() {
-  const W = 256
+  const W = 512
   const H = 256
   const data = new Uint8Array(W * H * 4)
   for (let tuft = 0; tuft < 4; tuft++) {
-    for (let s = 0; s < 17; s++) {
-      const x0 = tuft * 64 + 5 + rand(tuft * 31 + s) * 54
-      const bright = 90 + rand(s * 7 + tuft) * 165
+    for (let s = 0; s < 46; s++) {
+      // Denser in the middle, wispy at the sides.
+      const c0 = (rand(tuft * 31 + s) + rand(tuft * 57 + s * 3) - 1) * 54
+      const bright = 70 + rand(s * 7 + tuft) * 185
       const id = rand(s * 13 + tuft * 5) * 255
-      const end = 0.55 + rand(s + tuft * 17) * 0.45
-      const bend = (rand(s * 3 + tuft) - 0.5) * 14
-      const wid = 1.1 + rand(s * 5 + tuft) * 1.3
+      const end = 0.5 + rand(s + tuft * 17) * 0.5
+      const bend = (rand(s * 3 + tuft) - 0.5) * 26
+      const sway = rand(s * 11 + tuft) * 6
+      const wid = 0.55 + rand(s * 5 + tuft) * 0.75
       for (let y = 0; y < H; y++) {
         const t = y / H
-        const cx = THREE.MathUtils.clamp(x0 + bend * t * t, tuft * 64 + 2, tuft * 64 + 61)
-        const w = wid * (t < end ? 1 : Math.max(0, 1 - (t - end) * 6))
+        const cx = tuft * 128 + 64 + THREE.MathUtils.clamp(c0 + bend * t * t + Math.sin(t * 7 + sway) * 2.5, -60, 60)
+        const w = wid * (t < end ? 1 : Math.max(0, 1 - (t - end) * 5))
         for (let x = Math.floor(cx - 4); x <= cx + 4; x++) {
           const c = Math.max(0, Math.min(1, w - Math.abs(x - cx) + 0.5)) * 255
           const i = (y * W + x) * 4
@@ -260,6 +332,11 @@ function strandTexture() {
         }
       }
     }
+  }
+  // Give the gaps a nearby strand's colour, so edges stay clean when it is drawn small.
+  for (let y = 0; y < H; y++) for (let x = 1; x < W; x++) {
+    const i = (y * W + x) * 4
+    if (!data[i + 3]) data.copyWithin(i, i - 4, i - 2)
   }
   const t = new THREE.DataTexture(data, W, H)
   t.generateMipmaps = true

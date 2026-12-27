@@ -34,6 +34,45 @@ export function mix<T>(a: T, b: T, t: number): T {
   return out as T
 }
 
+/** How quickly each part answers, and how much it overshoots: hips lead, chest follows, hands trail. */
+const FEEL: Record<string, [number, number]> = {
+  hips: [1.15, 0.85], hipFront: [1.1, 0.9], hipUp: [1.1, 0.85], chestFront: [0.95, 0.75], chestUp: [0.95, 0.75], look: [1.3, 1],
+  handL: [0.8, 0.62], handR: [0.72, 0.58], footL: [2.2, 1], footR: [2.2, 1], smile: [0.5, 1],
+}
+type Moving = number | Moving[] | { [k: string]: Moving }
+
+/** Moves a pose towards its target on springs, so the body carries weight instead of sliding between shapes. */
+export class Springs {
+  private v: Moving | undefined
+  step(pose: Pose, target: Pose, dt: number, rate: number): Pose {
+    this.v ??= still(pose as unknown as Moving)
+    const n = Math.max(1, Math.ceil(dt * rate * 5))
+    for (let i = 0; i < n; i++) {
+      const out: Record<string, unknown> = {}
+      const v = this.v as Record<string, Moving>
+      for (const k in pose) {
+        const [f, z] = FEEL[k]
+        const [x, vel] = spring((pose as never)[k], v[k], (target as never)[k], dt / n, rate * f, z)
+        out[k] = x
+        v[k] = vel
+      }
+      pose = out as Pose
+    }
+    return pose
+  }
+}
+const still = (a: Moving): Moving =>
+  typeof a === 'number' ? 0 : Array.isArray(a) ? a.map(still) : Object.fromEntries(Object.entries(a).map(([k, b]) => [k, still(b)]))
+function spring(x: Moving, v: Moving, to: Moving, dt: number, w: number, z: number): [Moving, Moving] {
+  if (typeof x === 'number') {
+    const vel = ((v as number) + w * w * ((to as number) - x) * dt) / (1 + 2 * z * w * dt)
+    return [x + vel * dt, vel]
+  }
+  const pairs = Object.keys(x).map((k) => [k, spring((x as never)[k], (v as never)[k], (to as never)[k], dt, w, z)] as const)
+  if (Array.isArray(x)) return [pairs.map(([, p]) => p[0]), pairs.map(([, p]) => p[1])]
+  return [Object.fromEntries(pairs.map(([k, p]) => [k, p[0]])), Object.fromEntries(pairs.map(([k, p]) => [k, p[1]]))]
+}
+
 const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']
 const v = (a: V3) => new THREE.Vector3(...a)
 
