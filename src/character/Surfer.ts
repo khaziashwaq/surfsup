@@ -1,7 +1,8 @@
 import * as THREE from 'three'
+import { Skin, type SkinMaps } from './skin'
 import { Rig, Springs, mix, type Pose, type V3 } from './rig'
 import { BARREL, DIVE, PRONE, PUSH, RIDE, SIT, STAND, TUCK, shaka, wadePose } from './poses'
-import { Hair, type Ball } from './hair'
+import { Hair, type Ball, type Skull } from './hair'
 import { Leash, deckAt, makeBoard } from './board'
 import { shared } from '../world/light'
 import { clamp, damp, lerp, smoothstep } from '../core/math'
@@ -15,6 +16,7 @@ export type SurferData = {
   top: number
   roots: V3[]
   rootNormals: V3[]
+  skull: Skull
 }
 
 const POP_TIME = 0.62
@@ -37,7 +39,7 @@ export class Surfer {
   private balls: { bone: string; at: THREE.Vector3; ball: Ball }[] = []
   private morphs: THREE.Mesh[] = []
   private bones: Record<string, THREE.Object3D> = {}
-  private skin: THREE.MeshPhysicalMaterial
+  private skin: Skin
   private shorts: THREE.MeshStandardMaterial
   private leash = new Leash()
   private springs = new Springs()
@@ -69,21 +71,18 @@ export class Surfer {
   /** Sky light, for the parts that need it dimmed. */
   environment: THREE.Texture | null = null
 
-  constructor(parent: THREE.Object3D, figure: THREE.Group, meta: SurferData, map: THREE.Texture, locks = 10) {
+  constructor(parent: THREE.Object3D, figure: THREE.Group, meta: SurferData, maps: SkinMaps, locks = 10) {
     this.figure = figure
-    map.flipY = false
-    map.colorSpace = THREE.SRGBColorSpace
-    map.anisotropy = 8
-    this.skin = skinMaterial(map)
-    const shorts = this.shorts = new THREE.MeshStandardMaterial({ map: print(), bumpMap: folds(), bumpScale: 2.2, roughness: 0.82, side: THREE.DoubleSide })
-    const teeth = new THREE.MeshBasicMaterial({ color: '#b3a890' }) // lit by nothing in there; a flat warm ivory reads best
+    this.skin = new Skin(maps)
+    const shorts = this.shorts = new THREE.MeshStandardMaterial({ map: print(), normalMap: weave(), normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.82, side: THREE.DoubleSide })
+    const teeth = new THREE.MeshBasicMaterial({ color: '#80786a' }) // lit by nothing in there; a flat warm ivory reads best
     const lashes = new THREE.MeshStandardMaterial({ color: '#2a1a0f', roughness: 0.7, side: THREE.DoubleSide, envMapIntensity: 0.5 })
     figure.traverse((o) => {
       if ((o as THREE.Bone).isBone) this.bones[o.name] = o
       const m = o as THREE.SkinnedMesh
       if (!m.isSkinnedMesh) return
-      m.material = { body: this.skin, shorts, teeth, lashes }[m.name]!
-      m.castShadow = m.name === 'body' || m.name === 'shorts'
+      m.material = { body: this.skin.body, head: this.skin.head, shorts, teeth, lashes }[m.name]!
+      m.castShadow = m.name === 'body' || m.name === 'head' || m.name === 'shorts'
       m.receiveShadow = true
       if (m.name === 'shorts') drawcord(m, this.bones)
       m.frustumCulled = false
@@ -98,7 +97,7 @@ export class Surfer {
     for (const e of meta.eyes) {
       const eye = new THREE.Mesh(
         new THREE.SphereGeometry(meta.eyeRadius, 28, 20),
-        new THREE.MeshPhysicalMaterial({ map: eyeTex, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 0.22 }),
+        new THREE.MeshPhysicalMaterial({ map: eyeTex, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 0.6 }),
       )
       this.shaded.push(eye.material)
       eye.position.set(...e).sub(headRest)
@@ -106,11 +105,10 @@ export class Surfer {
       this.head.add(eye)
     }
 
-    this.hair = new Hair(meta.roots, meta.rootNormals, headRest, meta.eyes[0][1], shared, locks)
+    this.hair = new Hair(meta.roots, meta.rootNormals, headRest, meta.eyes[0][1], meta.skull, shared, locks)
     const ball = (bone: string, x: number, y: number, z: number, r: number) =>
       this.balls.push({ bone, at: new THREE.Vector3(x, y, z), ball: { c: new THREE.Vector3(), r } })
     const eyeUp = meta.eyes[0][1] - meta.head[1]
-    ball('Head', 0, eyeUp + 0.028, 0.012, 0.094)
     ball('Head', 0, eyeUp + 0.0, 0.035, 0.078)
     ball('Head', 0, eyeUp - 0.055, 0.045, 0.058)
     ball('Neck', 0, 0.04, 0.0, 0.06)
@@ -394,10 +392,7 @@ export class Surfer {
       m.morphTargetInfluences![1] = b
       m.morphTargetInfluences![2] = 0.8 * (1 - clamp(this.pose.smile * 2.5, 0, 1))
     }
-    this.skin.roughness = lerp(0.56, 0.36, this.wet)
-    this.skin.clearcoat = this.wet * 0.66
-    this.skin.clearcoatNormalScale.setScalar(0.04 + this.wet)
-    this.skin.normalScale.setScalar(0.06 + this.wet * 0.12)
+    this.skin.wetness = this.wet
     this.shorts.color.setScalar(lerp(1, 0.5, this.wet))
     this.shorts.roughness = lerp(0.85, 0.45, this.wet)
     this.root.updateMatrixWorld(true)
@@ -417,85 +412,27 @@ export class Surfer {
 }
 
 
-function skinMaterial(map: THREE.Texture) {
-  const film = droplets()
-  const m = new THREE.MeshPhysicalMaterial({
-    map, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.16, specularIntensity: 0.6,
-    normalMap: film, clearcoatNormalMap: film,
-  })
-  m.color.setRGB(1.0, 1.24, 1.36) // the photo runs red under a low sun
-  m.onBeforeCompile = (s) => {
-    // The sun on wet skin is bright, but never a lamp: past this it would flare on the lens.
-    s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(2.2));').replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-      #if NUM_DIR_LIGHTS > 0
-        // Light soaks into skin and spreads, red furthest, so shadows have soft warm edges.
-        float sssN = dot(normal, directionalLights[0].direction);
-        vec3 wrap = vec3(0.34, 0.13, 0.08);
-        vec3 soft = clamp((vec3(sssN) + wrap) / (1.0 + wrap), 0.0, 1.0) - max(sssN, 0.0);
-        float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0) * max(dot(-normalize(vViewPosition), directionalLights[0].direction), 0.0);
-        reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * (max(soft, 0.0) * 0.1 + vec3(0.5, 0.2, 0.11) * rim * 0.2);
-      #endif`,
-    )
-  }
-  return m
-}
-
-/** Fine skin relief with beads of sea water on it, as a repeating surface tilt. */
-function droplets() {
+/** Close-woven cloth with a little slubbing, as a repeating surface tilt. */
+function weave() {
   const N = 256
-  const h = new Float32Array(N * N)
-  const bump = (x: number, y: number, r: number, k: number, stretch: number) => {
-    for (let j = -Math.ceil(r * stretch); j <= r * stretch; j++) for (let i = -Math.ceil(r); i <= r; i++) {
-      const d = (i / r) ** 2 + (j / (r * stretch)) ** 2
-      if (d < 1) {
-        const at = ((Math.round(y + j) + N) % N) * N + ((Math.round(x + i) + N) % N)
-        h[at] = Math.max(h[at], Math.sqrt(1 - d) * k * r)
-      }
-    }
+  const h = (x: number, y: number) => {
+    const slub = Math.sin((x * 3 + y * 5) * 0.0245 * 1.0) * 0.3 + Math.sin((x * 7 - y * 2) * 0.0245) * 0.3
+    return Math.sin(((x + y) * Math.PI) / 4) * 0.55 + Math.sin(((x - y) * Math.PI) / 2) * 0.25 + slub
   }
-  for (let i = 0; i < 900; i++) bump(Math.random() * N, Math.random() * N, 2 + Math.random() * 5, 0.05, 1)
-  for (let i = 0; i < 150; i++) bump(Math.random() * N, Math.random() * N, 1.6 + 5 * Math.random() ** 4, 0.75, 1 + Math.random() * 0.6)
   const data = new Uint8Array(N * N * 4)
+  const n = new THREE.Vector3()
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const at = (a: number, b: number) => h[((b + N) % N) * N + ((a + N) % N)]
-    const n = new THREE.Vector3(at(x - 1, y) - at(x + 1, y), at(x, y - 1) - at(x, y + 1), 2).normalize()
+    n.set(h(x - 1, y) - h(x + 1, y), h(x, y - 1) - h(x, y + 1), 3.2).normalize()
     data.set([n.x * 127 + 128, n.y * 127 + 128, n.z * 127 + 128, 255], (y * N + x) * 4)
   }
   const t = new THREE.DataTexture(data, N, N)
   t.wrapS = t.wrapT = THREE.RepeatWrapping
-  t.repeat.setScalar(17)
+  t.repeat.set(13, 12)
   t.generateMipmaps = true
   t.minFilter = THREE.LinearMipmapLinearFilter
   t.magFilter = THREE.LinearFilter
-  t.anisotropy = 4
+  t.anisotropy = 8
   t.needsUpdate = true
-  return t
-}
-
-/** Creases in the cloth: long soft folds falling from the waist and pulled across the lap. */
-function folds() {
-  const c = document.createElement('canvas')
-  c.width = c.height = 512
-  const g = c.getContext('2d')!
-  g.fillStyle = '#808080'
-  g.fillRect(0, 0, 512, 512)
-  g.filter = 'blur(5px)'
-  for (let i = 0; i < 90; i++) {
-    const x = Math.random() * 512
-    const y = Math.random() * 460
-    const lean = (Math.random() - 0.5) * 120
-    g.strokeStyle = `rgb(${Math.random() > 0.5 ? '255 255 255' : '0 0 0'} / ${0.1 + Math.random() * 0.22})`
-    g.lineWidth = 5 + Math.random() * 14
-    g.beginPath()
-    g.moveTo(x, y)
-    g.quadraticCurveTo(x + lean * 0.2, y + 60, x + lean, y + 90 + Math.random() * 110)
-    g.stroke()
-  }
-  const t = new THREE.CanvasTexture(c)
-  t.flipY = false
-  t.wrapS = t.wrapT = THREE.RepeatWrapping
   return t
 }
 
@@ -523,67 +460,102 @@ function drawcord(shorts: THREE.SkinnedMesh, bones: Record<string, THREE.Object3
   }
 }
 
-/** Boardshort fabric: faded navy with big hibiscus flowers. */
+/** Boardshort cloth: sun-faded navy, printed in two soft inks with hibiscus and fronds. */
 function print() {
   const c = document.createElement('canvas')
   c.width = c.height = 1024
   const g = c.getContext('2d')!
-  g.fillStyle = '#17435a'
+  const base = '#24414f'
+  g.fillStyle = base
   g.fillRect(0, 0, 1024, 1024)
-  const flower = (x: number, y: number, r: number, a: number, col: string) => {
+  const petal = (r: number) => {
+    g.beginPath()
+    g.moveTo(0, -r * 0.1)
+    g.bezierCurveTo(-r * 0.62, -r * 0.3, -r * 0.6, -r * 0.92, -r * 0.2, -r * 0.93)
+    g.quadraticCurveTo(-r * 0.08, -r * 1.02, r * 0.06, -r * 0.93)
+    g.bezierCurveTo(r * 0.5, -r * 1.0, r * 0.62, -r * 0.34, 0, -r * 0.1)
+  }
+  const flower = (x: number, y: number, r: number, a: number, ink: string) => {
     g.save()
     g.translate(x, y)
     g.rotate(a)
     for (let i = 0; i < 5; i++) {
-      g.rotate((Math.PI * 2) / 5)
-      const grad = g.createRadialGradient(0, 0, r * 0.05, 0, -r * 0.5, r)
-      grad.addColorStop(0, '#8f2b2b')
-      grad.addColorStop(0.35, col)
-      grad.addColorStop(1, '#f6d9b8')
-      g.fillStyle = grad
-      g.beginPath()
-      g.moveTo(0, 0)
-      g.bezierCurveTo(-r * 0.75, -r * 0.35, -r * 0.5, -r * 1.05, 0, -r * 0.95)
-      g.bezierCurveTo(r * 0.5, -r * 1.05, r * 0.75, -r * 0.35, 0, 0)
+      g.rotate((Math.PI * 2) / 5 + Math.sin(i * 7 + a) * 0.07)
+      g.fillStyle = ink
+      petal(r)
       g.fill()
+      g.strokeStyle = base // the gaps between petals and the veins are bare cloth
+      g.lineWidth = r * 0.045
+      g.stroke()
+      g.lineWidth = r * 0.02
+      for (const v of [-0.22, -0.08, 0.07, 0.21]) {
+        g.beginPath()
+        g.moveTo(v * r * 0.25, -r * 0.24)
+        g.quadraticCurveTo(v * r * 0.9, -r * 0.45, v * r * 1.7, -r * (0.8 - Math.abs(v) * 0.5))
+        g.stroke()
+      }
     }
-    g.strokeStyle = '#f2c14b'
     g.lineWidth = r * 0.07
     g.beginPath()
     g.moveTo(0, 0)
-    g.quadraticCurveTo(r * 0.25, -r * 0.3, r * 0.5, -r * 0.4)
+    g.quadraticCurveTo(r * 0.2, -r * 0.3, r * 0.48, -r * 0.42)
     g.stroke()
     g.restore()
   }
-  const leaf = (x: number, y: number, r: number, a: number) => {
+  const frond = (x: number, y: number, r: number, a: number, ink: string) => {
     g.save()
     g.translate(x, y)
     g.rotate(a)
-    g.fillStyle = '#2b7f78'
-    g.beginPath()
-    g.moveTo(0, 0)
-    g.quadraticCurveTo(r * 0.45, -r * 0.6, 0, -r * 1.5)
-    g.quadraticCurveTo(-r * 0.45, -r * 0.6, 0, 0)
-    g.fill()
+    g.strokeStyle = ink
+    for (let i = 1; i < 13; i++) for (const s of [-1, 1]) {
+      const t = i / 13
+      g.lineWidth = r * 0.055 * (1 - t * 0.6)
+      g.beginPath()
+      g.moveTo(0, -r * 1.7 * t)
+      g.quadraticCurveTo(s * r * 0.35 * (1 - t * 0.6), -r * (1.7 * t + 0.08), s * r * 0.62 * (1 - t * 0.75), -r * (1.7 * t + 0.34))
+      g.stroke()
+    }
     g.restore()
   }
-  const spots = [[150, 260, 105], [430, 520, 120], [720, 250, 110], [900, 600, 115], [170, 780, 115], [620, 840, 105]]
-  for (const [x, y, r] of spots) for (let i = 0; i < 4; i++) leaf(x, y, r * 1.05, i * 1.55 + x)
-  spots.forEach(([x, y, r], i) => flower(x, y, r, i * 1.3, i % 2 ? '#e4694c' : '#ef8f5a'))
-  g.fillStyle = '#123a4e'
-  g.fillRect(0, 0, 1024, 92)
-  g.fillStyle = 'rgb(240 228 200 / 0.5)'
-  for (let x = 0; x < 1024; x += 9) g.fillRect(x, 84, 5, 2)
-  g.fillRect(0, 985, 1024, 4)
-  for (let i = 0; i < 60000; i++) {
-    g.fillStyle = `rgb(${Math.random() > 0.5 ? '255 255 255' : '0 0 0'} / 0.05)`
-    g.fillRect(Math.random() * 1024, Math.random() * 1024, 3, 1)
+  const spots = [[150, 270, 92], [430, 500, 108], [720, 250, 96], [905, 590, 104], [170, 770, 104], [610, 830, 94]]
+  for (const [x, y, r] of spots) for (let i = 0; i < 3; i++) for (const side of [-1024, 0, 1024]) frond(x + side, y, r, i * 2.1 + x, '#3d6470')
+  spots.forEach(([x, y, r], i) => flower(x, y, r, i * 1.3, i % 2 ? '#a8695a' : '#b9b19b'))
+  // Waistband, its stitching, and the hem.
+  g.fillStyle = '#1d3642'
+  g.fillRect(0, 0, 1024, 84)
+  const shade = (y: number, d: number, k: number) => {
+    const f = g.createLinearGradient(0, y - d, 0, y + d)
+    f.addColorStop(0, 'rgb(6 14 18 / 0)')
+    f.addColorStop(0.5, `rgb(6 14 18 / ${k})`)
+    f.addColorStop(1, 'rgb(6 14 18 / 0)')
+    g.fillStyle = f
+    g.fillRect(0, y - d, 1024, d * 2)
+  }
+  shade(86, 9, 0.75)
+  shade(968, 6, 0.5)
+  g.fillStyle = 'rgb(190 190 170 / 0.45)'
+  for (let x = 0; x < 1024; x += 8) {
+    g.fillRect(x, 78, 5, 1.6)
+    g.fillRect(x + 3, 962, 5, 1.6)
+  }
+  // Salt and sun fade it unevenly, and the thread shows through the ink.
+  g.filter = 'blur(38px)'
+  for (let i = 0; i < 26; i++) {
+    g.fillStyle = `rgb(${i % 2 ? '205 215 210' : '8 16 22'} / 0.10)`
+    g.beginPath()
+    g.ellipse(Math.random() * 1024, Math.random() * 1024, 60 + Math.random() * 130, 40 + Math.random() * 90, Math.random() * 3, 0, 7)
+    g.fill()
+  }
+  g.filter = 'none'
+  for (let i = 0; i < 90000; i++) {
+    g.fillStyle = `rgb(${Math.random() > 0.5 ? '255 255 255' : '0 0 0'} / 0.055)`
+    g.fillRect(Math.random() * 1024, Math.random() * 1024, Math.random() > 0.5 ? 3 : 1, 1)
   }
   const t = new THREE.CanvasTexture(c)
   t.flipY = false
   t.colorSpace = THREE.SRGBColorSpace
   t.wrapS = t.wrapT = THREE.RepeatWrapping
-  t.anisotropy = 8
+  t.anisotropy = 16
   return t
 }
 
@@ -622,8 +594,8 @@ function iris() {
   g.arc(0, 0, 25, 0, 7)
   g.fill()
   const lid = g.createLinearGradient(0, -95, 0, 60)
-  lid.addColorStop(0, 'rgb(30 14 8 / 0.92)')
-  lid.addColorStop(0.45, 'rgb(40 20 12 / 0.38)')
+  lid.addColorStop(0, 'rgb(30 14 8 / 0.7)')
+  lid.addColorStop(0.45, 'rgb(40 20 12 / 0.22)')
   lid.addColorStop(1, 'rgb(40 20 12 / 0)')
   g.fillStyle = lid
   g.fillRect(-512, -256, 1024, 512)

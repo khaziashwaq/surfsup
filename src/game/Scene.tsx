@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { useFrame, useLoader, useThree } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import { titleShot } from '../camera/titleShot'
+import type { SkinMaps } from '../character/skin'
 import { Surfer, type SurferData } from '../character/Surfer'
 import { full, low, quality } from '../core/device'
 import { loadSounds } from '../audio/Sound'
@@ -31,14 +32,14 @@ loadSounds(file)
 /** Where he stands on the title screen. */
 const BEACH = new THREE.Vector3(0.5, landHeight(0.5, 109.5), 109.5)
 
-const PHOTOS = ['foam.webp', 'skin.jpg'].map(file)
+const PHOTOS = ['foam.webp', 'face.webp', 'face-relief.webp', 'skin.webp', 'pores.webp'].map(file)
 
 const GROUND = ['sand.jpg', 'sand-wet.jpg', 'land-light.webp', 'canopy.webp', 'canopy-tone.webp', 'cliff.webp', 'ledges.webp', 'creeper.webp', 'trees.webp', 'trees-tilt.webp', 'bark.webp'].map(file)
 const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb'].map(file)
 
 /** Loads everything first, so that nothing below is ever built twice. */
 export function Scene({ session, ready }: With & { ready: Promise<void> }) {
-  const [foam, skin] = useLoader(THREE.TextureLoader, PHOTOS)
+  const [foam, face, faceRelief, body, pores] = useLoader(THREE.TextureLoader, PHOTOS)
   const [sand, wet, light, canopy, tone, cliff, ledges, creeper, trees, tilt, bark] = useLoader(THREE.TextureLoader, GROUND)
   const [rocks, ...wood] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
   const figure = useGLTF(file('surfer.glb'), false, false)
@@ -53,7 +54,7 @@ export function Scene({ session, ready }: With & { ready: Promise<void> }) {
       <Lights session={session} />
       <Sea session={session} foam={foam} works={works} />
       <Land session={session} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={wood} />
-      <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={skin} />
+      <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={{ face, faceRelief, body, pores }} />
       <SprayFx session={session} />
       <Film session={session} works={works} />
     </>
@@ -160,7 +161,7 @@ function Land({ session, ...files }: With & NatureFiles) {
   return <primitive object={group} />
 }
 
-function SurferActor({ session, figure, data, skin }: With & { figure: THREE.Group; data: SurferData; skin: THREE.Texture }) {
+function SurferActor({ session, figure, data, skin }: With & { figure: THREE.Group; data: SurferData; skin: SkinMaps }) {
   const { group, system: surfer } = useSystem((g) => new Surfer(g, figure, data, skin, quality.locks))
   const eye = useMemo(() => new THREE.Vector3(), [])
   useEffect(() => {

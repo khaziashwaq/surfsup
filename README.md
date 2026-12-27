@@ -67,11 +67,18 @@ and `forest.ts`, `palms.ts` and `beach.ts` plant it. The sun never moves, so `sh
 The sea is recorded, not synthesised. `tools/build-sound.sh` cuts loops and single takes from real recordings, and `src/audio/Sound.ts` mixes them by
 what the surfer is doing: how near the wave is, his speed, the barrel, his head under water. Only the music is played by the computer.
 
+The surfer is built by `tools/build-surfer.py`. It shapes a body and a face of his own, lays the detail of a scanned skin over it (`tools/face-fit.json` says which
+point goes where), paints his freckles, stubble and body hair, and lets a cloth simulation hang the shorts. `src/character/skin.ts` lights him: light passes through thin
+parts such as ears, pores catch the sun, and water films and beads on him while he is wet. `hair.ts` moves his hair over the true shape of his skull. For how to photograph
+and judge a figure like this we leaned on the guides in [threejs-game-rendering](https://github.com/marginsystems/threejs-game-rendering).
+
 Files in `public/` are made by the scripts in `tools/`.
 
 ## Credits
 
-- Surfer's body and skin: [MakeHuman](https://static.makehumancommunity.org/), CC0
+- Surfer's body: [MakeHuman](https://static.makehumancommunity.org/), CC0
+- Surfer's skin detail (pores, stubble, creases; not the face itself): "Infinite, 3D Head Scan" by Lee Perry-Smith, [Triplegangers](http://www.triplegangers.com),
+  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), by way of [separable-sss](https://github.com/iryoku/separable-sss). Changed: warped onto another face, recoloured, brows and lids repainted, cut into a tile for the body
 - Sounds, cut and levelled for the game, by way of [Blanket](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md):
   [waves](https://freesound.org/people/Luftrum/sounds/48412/) by Luftrum, CC BY; and, all CC0,
   [running water](https://freesound.org/people/gluckose/sounds/333987/) by gluckose, [wind](https://freesound.org/people/felix.blume/sounds/217506/) by felix.blume,

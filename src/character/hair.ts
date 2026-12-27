@@ -3,6 +3,7 @@ import * as THREE from 'three'
 const NODES = 8
 const FACE = 0.08 // half-width kept clear of hair
 
+export type Skull = { at: number[]; rows: number; cols: number; r: number[] }
 export type Ball = { c: THREE.Vector3; r: number }
 
 /** Short hair, always wet from the sea: every strand is simulated with gravity, wind and collisions, then drawn as fine ribbons. */
@@ -18,6 +19,7 @@ export class Hair {
   private rootWorld = new THREE.Vector3()
   private dir = new THREE.Vector3()
   private ready = false
+  private heart: THREE.Vector3 // middle of the skull, from the head joint
   private still = new THREE.Vector3()
   private lastRoot: Float32Array
   private lastH = 0.012
@@ -26,7 +28,8 @@ export class Hair {
   private grow: THREE.Vector3[]
   readonly uniforms: Record<string, THREE.IUniform>
 
-  constructor(roots: number[][], normals: number[][], headRest: THREE.Vector3, eyeY: number, uniforms: Record<string, THREE.IUniform>, cards = 10) {
+  constructor(roots: number[][], normals: number[][], headRest: THREE.Vector3, eyeY: number, private skull: Skull, uniforms: Record<string, THREE.IUniform>, cards = 10) {
+    this.heart = new THREE.Vector3(...(skull.at as [number, number, number])).sub(headRest)
     if (cards < 10) {
       // Phones simulate half the strands and draw twice as many locks on each.
       roots = roots.filter((_, i) => i % 2)
@@ -40,25 +43,19 @@ export class Hair {
     this.seg = new Float32Array(this.n)
     this.lastRoot = new Float32Array(this.n * 3)
     this.roots = roots.map((r) => new THREE.Vector3(...(r as [number, number, number])).sub(headRest))
-    // Wet hair falls together over the parting: a thin line, not a strip of bare scalp.
-    this.roots.forEach((r) => {
-      const off = r.x - 0.012
-      r.x = 0.012 + off * (0.3 + 0.7 * THREE.MathUtils.smoothstep(Math.abs(off), 0.004, 0.026))
-    })
-    // Centre parting, slightly off to one side: hair leaves the scalp sideways and back.
+    // Pushed back off his face by the sea: back over the top, back and down at the sides.
     this.grow = normals.map((nn, i) => {
       const n = new THREE.Vector3(...(nn as [number, number, number]))
       const r = roots[i]
-      const side = Math.sign(r[0] - 0.012) || 1
-      const top = THREE.MathUtils.smoothstep(r[1], eyeY + 0.05, eyeY + 0.12)
-      const d = new THREE.Vector3(side * (0.2 + 0.35 * top), -0.7 + 0.35 * top, -0.5 - 0.45 * top)
-      return d.addScaledVector(n, -d.dot(n) * 0.9).normalize().addScaledVector(n, 0.03).normalize()
+      const top = THREE.MathUtils.smoothstep(r[1], eyeY + 0.03, eyeY + 0.10)
+      const side = THREE.MathUtils.clamp((r[0] - 0.012) / 0.06, -1, 1)
+      const d = new THREE.Vector3(side * 0.1 * top + (rand(i * 3) - 0.5) * 0.4, -0.75 * (1 - top), -0.55 - 0.6 * top)
+      return d.addScaledVector(n, -d.dot(n)).normalize().addScaledVector(n, 0.03 + 0.2 * top).normalize()
     })
     for (let i = 0; i < this.n; i++) {
       const h = roots[i][1] - eyeY
-      // Cropped at the sides and nape, longer on top.
-      const front = THREE.MathUtils.smoothstep(roots[i][2] - headRest.z, 0.04, 0.11)
-      const len = (0.062 + 0.62 * THREE.MathUtils.clamp(h, 0, 0.11) - 0.012 * front) * (0.8 + 0.35 * rand(i))
+      // Clipped short at the sides and nape, longer on top.
+      const len = THREE.MathUtils.lerp(0.021, 0.070, THREE.MathUtils.smoothstep(h, -0.02, 0.1)) * (0.8 + 0.4 * rand(i))
       this.seg[i] = len / (NODES - 1)
     }
     this.tex = new THREE.DataTexture(this.p, NODES, this.n, THREE.RGBAFormat, THREE.FloatType)
@@ -66,10 +63,9 @@ export class Hair {
 
     // Each drawn lock blends three neighbouring simulated strands, so hair fills the space between them.
     const near = this.roots.map((r, i) => {
-      const side = roots[i][0] < 0.012
       return this.roots
         .map((q, j) => ({ j, d: q.distanceToSquared(r) }))
-        .filter(({ j }) => j !== i && roots[j][0] < 0.012 === side)
+        .filter(({ j }) => j !== i)
         .sort((x, y) => x.d - y.d)
         .slice(0, 5)
         .map(({ j }) => j)
@@ -87,9 +83,11 @@ export class Hair {
     const seed = new Float32Array(locks * 4)
     const guide = new Float32Array(locks * 3)
     const share = new Float32Array(locks * 3)
+    const long = new Float32Array(locks)
     for (let i = 0; i < locks; i++) {
       const g = i % this.n
       const u = Math.random() * 0.5
+      long[i] = Math.min(1, (this.seg[g] * (NODES - 1)) / 0.065)
       const v = Math.random() * 0.5
       guide.set([g, near[g][Math.floor(Math.random() * 3)] ?? g, near[g][2 + Math.floor(Math.random() * 3)] ?? g], i * 3)
       share.set([1 - u - v, u, v], i * 3)
@@ -99,6 +97,7 @@ export class Hair {
     }
     geo.setAttribute('aGuide', new THREE.InstancedBufferAttribute(guide, 3))
     geo.setAttribute('aShare', new THREE.InstancedBufferAttribute(share, 3))
+    geo.setAttribute('aLong', new THREE.InstancedBufferAttribute(long, 1))
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4))
 
     this.uniforms = { ...uniforms, uNodes: { value: this.tex }, uStrands: { value: strandTexture() }, uWet: { value: 0 }, uHead: { value: new THREE.Vector3() } }
@@ -106,7 +105,7 @@ export class Hair {
       uniform highp sampler2D uNodes;
       uniform vec3 uHead;
       uniform float uWet;
-      attribute vec4 aSeed; attribute vec3 aGuide; attribute vec3 aShare;
+      attribute vec4 aSeed; attribute float aLong; attribute vec3 aGuide; attribute vec3 aShare;
       varying vec3 vT; varying vec3 vP; varying vec2 vUv; varying vec3 vSeed; varying vec3 vOut;
       void strand(float row, float t, float w, inout vec3 p, inout vec3 T) {
         float f = t * ${(NODES - 1).toFixed(1)}; float i = min(floor(f), ${(NODES - 2).toFixed(1)}); f -= i;
@@ -120,21 +119,21 @@ export class Hair {
       void main() {
         float t = position.y * (1.0 - 0.45 * aSeed.w);
         // Tips gather into locks, tighter when wet.
-        vec3 w = mix(aShare, vec3(1.0, 0.0, 0.0), smoothstep(0.1, 1.0, t) * mix(0.55, 0.92, uWet));
+        vec3 w = mix(aShare, vec3(1.0, 0.0, 0.0), smoothstep(0.1, 1.0, t) * mix(0.55, 0.92, uWet) * aLong * aLong);
         vec3 p = vec3(0.0), T = vec3(0.0);
         strand(aGuide.x, t, w.x, p, T); strand(aGuide.y, t, w.y, p, T); strand(aGuide.z, t, w.z, p, T);
         T = normalize(T + 1e-5);
         vec3 outw = normalize(p - uHead), V = normalize(cameraPosition - p);
         vec3 side = normalize(cross(T, mix(outw, V, 0.45) + 1e-4)), nn = cross(side, T);
         // Loose salt-water waves, and a few strays.
-        float stray = smoothstep(0.93, 1.0, aSeed.z) * (1.0 - uWet), curl = 1.0 - 0.65 * uWet;
+        float stray = smoothstep(0.93, 1.0, aSeed.z) * (1.0 - uWet), curl = (1.0 - 0.65 * uWet) * aLong * aLong;
         float ph = aGuide.x * 0.37 + aSeed.x * 1.3;
         float wave = sin(t * 11.0 + ph) * 0.0085 * smoothstep(0.12, 0.7, t) * curl + sin(t * 27.0 + ph * 5.0) * 0.0018 * t * curl;
-        float spread = (0.003 + 0.009 * t + stray * 0.022 * t) * (1.0 - 0.6 * uWet);
+        float spread = (0.003 + 0.009 * t + stray * 0.022 * t) * (1.0 - 0.6 * uWet) * mix(0.45, 1.0, aLong);
         p += side * ((aSeed.x - 0.5) * 2.0 * spread + wave) + nn * ((aSeed.y - 0.35) * 1.7 * spread + cos(t * 10.0 + ph) * 0.006 * t * curl);
         float taper = mix(0.35 + 0.5 * step(aSeed.w, 0.02), 1.0, smoothstep(0.0, 0.10, t)) * (1.0 - 0.6 * smoothstep(0.45, 1.0, position.y));
-        p += side * position.x * mix(0.0085, 0.004, max(stray, aSeed.w)) * taper * (1.0 - 0.35 * uWet);
-        vT = T; vP = p; vUv = vec2((position.x * 0.5 + 0.5) * 0.25 + floor(aSeed.z * 3.99) * 0.25, position.y);
+        p += side * position.x * mix(0.0085, 0.004, max(stray, aSeed.w)) * mix(0.6, 1.0, aLong) * taper * (1.0 - 0.35 * uWet);
+        vT = T; vP = p; vUv = vec2((position.x * 0.5 + 0.5) * 0.25 + floor(aSeed.z * 3.99) * 0.25, position.y * mix(0.7 + 0.5 * aSeed.y, 1.0, aLong));
         vSeed = vec3(aSeed.xy, t); vOut = normalize(outw + nn * 0.35 + side * position.x * 0.35);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }`
@@ -194,6 +193,21 @@ export class Hair {
     this.mesh.frustumCulled = false
   }
 
+  /** How far the scalp is from the middle of the skull, in a direction given in head space. */
+  private scalp(x: number, y: number, z: number, d: number) {
+    const { rows, cols, r } = this.skull
+    const v = (Math.acos(Math.max(-1, Math.min(1, y / d))) / Math.PI) * (rows - 1)
+    const u = ((Math.atan2(x, z) / (Math.PI * 2) + 1) % 1) * cols
+    const v0 = Math.min(rows - 2, v | 0)
+    const u0 = (u | 0) % cols
+    const u1 = (u0 + 1) % cols
+    const fu = u - (u | 0)
+    const fv = v - v0
+    const a = r[v0 * cols + u0] * (1 - fu) + r[v0 * cols + u1] * fu
+    const b = r[(v0 + 1) * cols + u0] * (1 - fu) + r[(v0 + 1) * cols + u1] * fu
+    return a * (1 - fv) + b * fv
+  }
+
   /** head: matrix taking head-bone space to world. */
   update(dt: number, head: THREE.Matrix4, balls: Ball[], wind: THREE.Vector3, time: number) {
     const { p, prev, n } = this
@@ -239,7 +253,6 @@ export class Hair {
       const mx = (root.x - from[i * 3]) * stick
       const my = (root.y - from[i * 3 + 1]) * stick
       const mz = (root.z - from[i * 3 + 2]) * stick
-      const skull = Math.max(root.distanceTo(balls[0].c), balls[0].r)
       for (let s = 0; s < steps; s++) {
         const gust = 0.7 + 0.45 * Math.sin(time * 1.9 + this.roots[i].x * 9) + 0.25 * Math.sin(time * 5.3 + this.roots[i].x * 30 + this.roots[i].y * 20)
         const f0 = (s + 1) / steps // move the root smoothly through the frame
@@ -279,18 +292,23 @@ export class Hair {
               p[a + 2] = b.c.z + dz * f
             }
           }
-          // Wet hair clings: water holds it to the scalp, the tips a little less.
-          if (!this.under) {
-            const b = balls[0]
-            const dx = p[a] - b.c.x
-            const dy = p[a + 1] - b.c.y
-            const dz = p[a + 2] - b.c.z
-            const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
-            const most = skull + 0.007 + 0.017 * loose
-            if (d > most && dy > -0.06) for (let k = 0; k < 3; k++) {
-              const move = (k === 0 ? dx : k === 1 ? dy : dz) * (most / d - 1) * 0.5
+          // The scalp itself. Wet hair also clings to it, the tips a little less.
+          {
+            const wx = p[a] - e[12]
+            const wy = p[a + 1] - e[13]
+            const wz = p[a + 2] - e[14]
+            const hx = wx * e[0] + wy * e[1] + wz * e[2] - this.heart.x
+            const hy = wx * e[4] + wy * e[5] + wz * e[6] - this.heart.y
+            const hz = wx * e[8] + wy * e[9] + wz * e[10] - this.heart.z
+            const d = Math.sqrt(hx * hx + hy * hy + hz * hz) + 1e-9
+            const skin = this.scalp(hx, hy, hz, d)
+            const least = skin + 0.0022 + (i % 7) * 0.0009 + this.under * j * 0.002
+            const most = skin + 0.006 + 0.013 * loose
+            const to = hy < -0.09 ? d : d < least ? least : d > most && !this.under ? d + (most - d) * 0.5 : d
+            if (to !== d) for (let k = 0; k < 3; k++) {
+              const move = (e[k] * hx + e[4 + k] * hy + e[8 + k] * hz) * (to / d - 1)
               p[a + k] += move
-              prev[a + k] += move
+              if (to < d) prev[a + k] += move
             }
           }
           // Strands part around the face, however hard he stops.
