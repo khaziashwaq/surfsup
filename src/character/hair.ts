@@ -18,6 +18,7 @@ export class Hair {
   private rootWorld = new THREE.Vector3()
   private dir = new THREE.Vector3()
   private ready = false
+  private still = new THREE.Vector3()
   private lastRoot: Float32Array
   private lastH = 0.012
   private roots: THREE.Vector3[]
@@ -39,6 +40,11 @@ export class Hair {
     this.seg = new Float32Array(this.n)
     this.lastRoot = new Float32Array(this.n * 3)
     this.roots = roots.map((r) => new THREE.Vector3(...(r as [number, number, number])).sub(headRest))
+    // Wet hair falls together over the parting: a thin line, not a strip of bare scalp.
+    this.roots.forEach((r) => {
+      const off = r.x - 0.012
+      r.x = 0.012 + off * (0.3 + 0.7 * THREE.MathUtils.smoothstep(Math.abs(off), 0.004, 0.026))
+    })
     // Centre parting, slightly off to one side: hair leaves the scalp sideways and back.
     this.grow = normals.map((nn, i) => {
       const n = new THREE.Vector3(...(nn as [number, number, number]))
@@ -126,7 +132,7 @@ export class Hair {
         float wave = sin(t * 11.0 + ph) * 0.0085 * smoothstep(0.12, 0.7, t) * curl + sin(t * 27.0 + ph * 5.0) * 0.0018 * t * curl;
         float spread = (0.003 + 0.009 * t + stray * 0.022 * t) * (1.0 - 0.6 * uWet);
         p += side * ((aSeed.x - 0.5) * 2.0 * spread + wave) + nn * ((aSeed.y - 0.35) * 1.7 * spread + cos(t * 10.0 + ph) * 0.006 * t * curl);
-        float taper = smoothstep(0.0, 0.12, t + 0.05) * (1.0 - 0.6 * smoothstep(0.45, 1.0, position.y));
+        float taper = mix(0.35 + 0.5 * step(aSeed.w, 0.02), 1.0, smoothstep(0.0, 0.10, t)) * (1.0 - 0.6 * smoothstep(0.45, 1.0, position.y));
         p += side * position.x * mix(0.0085, 0.004, max(stray, aSeed.w)) * taper * (1.0 - 0.35 * uWet);
         vT = T; vP = p; vUv = vec2((position.x * 0.5 + 0.5) * 0.25 + floor(aSeed.z * 3.99) * 0.25, position.y);
         vSeed = vec3(aSeed.xy, t); vOut = normalize(outw + nn * 0.35 + side * position.x * 0.35);
@@ -156,7 +162,7 @@ export class Hair {
             vec3 base = mix(vec3(0.045, 0.024, 0.012), vec3(0.27, 0.138, 0.055), tip);
             base = mix(base, vec3(0.56, 0.35, 0.155), smoothstep(0.62, 1.1, vSeed.x * 0.45 + 0.28 + id) * tip * 0.7);
             // Soaked, it goes nearly black, and every clump carries a bright wet line.
-            base *= mix(0.72 + 0.5 * s.r, 0.13 + 0.16 * s.r, uWet);
+            base *= mix(0.72 + 0.5 * s.r, 0.08 + 0.13 * s.r, uWet);
             // Locks underneath sit in the shade of the ones on top.
             float layer = mix(0.58, 1.0, smoothstep(0.05, 0.7, vSeed.y)) * mix(0.62, 1.0, smoothstep(0.0, 0.25, t));
             float under = smoothstep(-0.75, 0.25, vOut.y + 0.35);
@@ -167,11 +173,11 @@ export class Hair {
             float s1 = pow(sqrt(max(0.0, 1.0 - h1 * h1)), mix(70.0, 220.0, uWet)), s2 = pow(sqrt(max(0.0, 1.0 - h2 * h2)), 16.0);
             float back = pow(max(dot(-V, L), 0.0), 4.0) * (1.0 - 0.6 * layer * 0.5);
             vec3 col = base * (uSunCol * dif * 0.46 * layer + mix(uGroundCol, uSkyCol, vOut.y * 0.5 + 0.5) * 0.8 * layer * (0.45 + 0.55 * under) + vec3(0.40, 0.36, 0.31) * max(vOut.z * 0.7 + 0.3, 0.0) * layer);
-            col += uSunCol * lit * layer * (s1 * mix(0.022, 0.085, uWet) * mix(0.4 + 1.2 * s.r, 1.5 * s.r * s.r * s.r * pow(max(dot(vOut, H), 0.0), 2.0), uWet) + s2 * base * 0.4);
-            float sheen = pow(1.0 - abs(dot(normalize(cross(T, cross(V, T))), vOut)), 5.0);
+            col += uSunCol * lit * layer * (s1 * mix(0.022, 0.12, uWet) * mix(0.4 + 1.2 * s.r, 1.5 * s.r * s.r * s.r * pow(max(dot(vOut, H), 0.0), 2.0), uWet) + s2 * base * 0.4);
+            float sheen = pow(1.0 - abs(dot(normalize(cross(T, cross(V, T)) + 1e-4), vOut)), 5.0);
             col += uSkyCol * uWet * layer * (0.02 + 0.20 * sheen) * smoothstep(0.55, 1.0, s.r) * (0.35 + 0.65 * clamp(vOut.y + 0.4, 0.0, 1.0)) * 0.55;
             col += uSunCol * base * back * 0.30; // sun glowing through from behind
-            gl_FragColor = vec4(col, a);
+            gl_FragColor = vec4(min(col, vec3(0.7)), a);
           }`,
       }),
     )
@@ -193,8 +199,13 @@ export class Hair {
     const { p, prev, n } = this
     this.uniforms.uWet.value = this.wet
     ;(this.uniforms.uHead.value as THREE.Vector3).setFromMatrixPosition(head).add(this.dir.set(0, 0.08, 0))
-    const steps = this.ready ? Math.min(6, Math.max(1, Math.ceil(dt / 0.011))) : 40
+    // Put somewhere new, it has to be lying down before anyone sees it.
+    const at = this.rootWorld.copy(this.roots[0]).applyMatrix4(head)
+    if (Math.abs(p[0] - at.x) + Math.abs(p[2] - at.z) > 0.25 + 14 * dt) this.ready = false
+    if (!this.ready) wind = this.still // the jump itself is not a gale
+    const steps = this.ready ? Math.min(6, Math.max(1, Math.ceil(dt / 0.011))) : 120
     const h = this.ready ? Math.min(dt, 0.066) / steps : 0.012
+    if (!this.ready) this.lastH = h
     const damp = Math.exp(-h * (3.2 + this.wet * 3 + this.under * 5))
     const drag = 1.7 * (1 - 0.65 * this.wet * (1 - this.under))
     const weight = -9.8 * (1 - 0.92 * this.under) // it floats when he is under
@@ -207,9 +218,9 @@ export class Hair {
       const g = this.dir.copy(this.grow[i]).transformDirection(head)
       const seg = this.seg[i]
       const o = i * NODES * 4
-      if (!this.ready || Math.abs(p[o] - root.x) + Math.abs(p[o + 2] - root.z) > 1.5) {
+      if (!this.ready) {
         for (let j = 0; j < NODES; j++) {
-          for (let k = 0; k < 3; k++) p[o + j * 4 + k] = prev[o + j * 4 + k] = root.getComponent(k) + g.getComponent(k) * seg * j - (k === 1 ? 0.004 * j * j : 0)
+          for (let k = 0; k < 3; k++) p[o + j * 4 + k] = prev[o + j * 4 + k] = root.getComponent(k) + (j ? g.getComponent(k) * seg * 0.6 - (k === 1 ? seg * (j - 0.6) : 0) : 0) // lying down already
         }
         root.toArray(from, i * 3)
       }
@@ -223,6 +234,12 @@ export class Hair {
           prev[o + j * 4 + k] += jump
         }
       }
+      // Soaked strands are stuck to the head and mostly go where it goes.
+      const stick = this.ready ? (0.7 * this.wet * (1 - this.under)) / steps : 0
+      const mx = (root.x - from[i * 3]) * stick
+      const my = (root.y - from[i * 3 + 1]) * stick
+      const mz = (root.z - from[i * 3 + 2]) * stick
+      const skull = Math.max(root.distanceTo(balls[0].c), balls[0].r)
       for (let s = 0; s < steps; s++) {
         const gust = 0.7 + 0.45 * Math.sin(time * 1.9 + this.roots[i].x * 9) + 0.25 * Math.sin(time * 5.3 + this.roots[i].x * 30 + this.roots[i].y * 20)
         const f0 = (s + 1) / steps // move the root smoothly through the frame
@@ -233,6 +250,12 @@ export class Hair {
           const a = o + j * 4
           const q = a - 4
           const loose = j / NODES
+          p[a] += mx
+          p[a + 1] += my
+          p[a + 2] += mz
+          prev[a] += mx
+          prev[a + 1] += my
+          prev[a + 2] += mz
           for (let k = 0; k < 3; k++) {
             const cur = p[a + k]
             const w = wind.getComponent(k) * gust * drag * (0.35 + loose)
@@ -254,6 +277,20 @@ export class Hair {
               p[a] = b.c.x + dx * f
               p[a + 1] = b.c.y + dy * f
               p[a + 2] = b.c.z + dz * f
+            }
+          }
+          // Wet hair clings: water holds it to the scalp, the tips a little less.
+          if (!this.under) {
+            const b = balls[0]
+            const dx = p[a] - b.c.x
+            const dy = p[a + 1] - b.c.y
+            const dz = p[a + 2] - b.c.z
+            const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+            const most = skull + 0.007 + 0.017 * loose
+            if (d > most && dy > -0.06) for (let k = 0; k < 3; k++) {
+              const move = (k === 0 ? dx : k === 1 ? dy : dz) * (most / d - 1) * 0.5
+              p[a + k] += move
+              prev[a + k] += move
             }
           }
           // Strands part around the face, however hard he stops.

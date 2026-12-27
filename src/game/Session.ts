@@ -71,6 +71,11 @@ export class Session {
     this.toLineup()
   }
 
+  /** A hand going into the water. */
+  stroke() {
+    this.sound?.slap(0.3)
+  }
+
   toLineup() {
     this.surf.toLineup()
     this.sea.freshen(this.surf.x)
@@ -129,9 +134,10 @@ export class Session {
     if (e.type === 'stand') {
       this.rides++
       this.result = undefined
-      this.sound?.thump()
+      this.sound?.slap(0.8)
     } else if (e.type === 'wipeout') {
-      this.sound?.thump()
+      this.sound?.crash(1)
+      this.sound?.slap(1)
       if (e.ride) this.keep(e.message, e.ride)
       else this.say(e.message)
     } else if (e.type === 'rideEnd') {
@@ -139,6 +145,7 @@ export class Session {
       if (e.made) this.sea.level++
       this.keep(e.message, e.ride, bigger)
     } else if (e.type === 'missed') this.say(e.message)
+    else if (e.type === 'dive') this.sound?.slap(0.7)
     else if (e.type === 'edge') this.say('A current is pulling you back into the bay.')
     this.hudAt = 0
   }

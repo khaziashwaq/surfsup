@@ -32,7 +32,7 @@ export class Spray {
             vec4 c = viewMatrix * vec4(aPos, 1.0); vec2 v = (viewMatrix * vec4(aVel, 0.0)).xy;
             float speed = length(v), age = 1.0 - aLook.y; vec2 along = speed > 0.01 ? v / speed : vec2(1.0, 0.0);
             // A drop right by the lens is a fleck, never a blob.
-            float size = min(aLook.x, mix(-c.z * 0.0028, 1.0, aLook.z)) * (1.0 + aLook.z * age * 3.0), stretch = mix(1.0 + speed * 0.4, 1.0, aLook.z);
+            float size = min(aLook.x, mix(-c.z * 0.0024, 1.0, aLook.z)) * mix(2.9, 1.0, aLook.z) * (1.0 + aLook.z * age * 3.0), stretch = mix(1.0 + speed * 0.4, 1.0, aLook.z);
             c.xy += along * position.x * size * stretch + vec2(-along.y, along.x) * position.y * size;
             vQ = position.xy; vLook = vec3(aLook.x, aLook.y * smoothstep(0.4, 1.4, -c.z), aLook.z); vSeed = fract(float(gl_InstanceID) * 0.618) * 50.0;
             gl_Position = aLook.y > 0.0 ? projectionMatrix * c : vec4(2.0, 2.0, 2.0, 1.0);
@@ -42,9 +42,16 @@ export class Spray {
           uniform vec3 uSunCol; uniform vec3 uSkyCol; varying vec2 vQ; varying vec3 vLook; varying float vSeed;
           void main() {
             float r = length(vQ); if (r > 1.0) discard;
-            float drop = smoothstep(1.0, 0.35, r) * min(vLook.y * 2.0, 0.7);
+            // Thrown water is in pieces of every size: each speck is a few drops flying together, clear in the middle and lit at the edge.
+            float drop = 0.0, lit = 0.0;
+            for (int i = 0; i < 5; i++) {
+              vec2 h = fract(sin(vec2(float(i) * 12.99 + vSeed, float(i) * 78.23 + vSeed * 1.7)) * 43758.5); float big = 0.10 + 0.27 * h.x * h.y;
+              vec2 q = (vQ - (h - 0.5) * 1.35) / big; float k = smoothstep(1.0, 0.55, length(q));
+              drop = max(drop, k); lit = max(lit, k * smoothstep(-0.2, 0.9, dot(q, vec2(0.5, 0.75))));
+            }
+            drop *= min(vLook.y * 2.0, 1.0) * (0.30 + 0.60 * lit);
             float mist = smoothstep(0.3, 0.8, (1.0 - r) + fbm(vQ * 1.8 + vSeed) - 0.4) * vLook.y * vLook.y * 0.34 * (0.35 + 0.65 * smoothstep(0.35, 0.7, vnoise(vQ * 11.0 + vSeed)));
-            gl_FragColor = vec4(uSunCol * 0.55 + uSkyCol * 1.0, mix(drop, mist, vLook.z));
+            gl_FragColor = vec4(uSunCol * mix(0.30 + 0.55 * lit, 0.55, vLook.z) + uSkyCol, mix(drop, mist, vLook.z));
           }`,
       }),
     )

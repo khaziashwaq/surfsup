@@ -62,11 +62,18 @@ The island is not drawn by hand. `tools/build-land.mjs` raises volcanic peaks, l
 where sun and sky reach and which slopes a surfer can ever see. `src/world/terrain.ts` reads the result, `land.ts` covers it with sand, forest and rock,
 and `forest.ts`, `palms.ts` and `beach.ts` plant it. The sun never moves, so `shade.ts` draws the long palm shadows only once, at the start.
 
+The sea is recorded, not synthesised. `tools/build-sound.sh` cuts loops and single takes from real recordings, and `src/audio/Sound.ts` mixes them by
+what the surfer is doing: how near the wave is, his speed, the barrel, his head under water. Only the music is played by the computer.
+
 Files in `public/` are made by the scripts in `tools/`.
 
 ## Credits
 
 - Surfer's body and skin: [MakeHuman](https://static.makehumancommunity.org/), CC0
+- Sounds, cut and levelled for the game, by way of [Blanket](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md):
+  [waves](https://freesound.org/people/Luftrum/sounds/48412/) by Luftrum, CC BY; and, all CC0,
+  [running water](https://freesound.org/people/gluckose/sounds/333987/) by gluckose, [wind](https://freesound.org/people/felix.blume/sounds/217506/) by felix.blume,
+  [water on a hull](https://freesound.org/people/Falcet/sounds/439365/) by Falcet and [birds](https://freesound.org/people/kvgarlic/sounds/156826/) by kvgarlic
 - From [Poly Haven](https://polyhaven.com), all CC0: sand [Sand 02](https://polyhaven.com/a/sand_02) and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02),
   cliffs [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Cliff Side](https://polyhaven.com/a/cliff_side),
   creepers [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01), palm bark [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark),

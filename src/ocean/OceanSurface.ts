@@ -129,10 +129,16 @@ const fragmentShader = /* glsl */ `
     // Finer wrinkles riding on the streaks: without them a steep face looks like plastic.
     vec4 c2 = texture2D(uChop1, vec2(vGrid.x * 0.47, vGrid.y * 0.19 + uTime * 0.05));
     slope += face * vec2(c2.y * 0.75, c2.z * 0.45);
+    // Cat's paws: ripples a hand wide and less, only near enough to see. They break the sun into sparks.
+    // Measured down the face as well as along it, so they are not pulled out smooth where it is steep.
+    vec2 sg = vec2(vGrid.x, vGrid.y - vWorld.y);
+    vec4 c3 = texture2D(uChop1, mat2(0.28, 0.96, -0.96, 0.28) * sg * 0.83 + uTime * vec2(0.031, 0.017)), c4 = texture2D(uChop1, mat2(0.92, -0.39, 0.39, 0.92) * sg * 2.35 - uTime * vec2(0.05, 0.038));
+    float fine = mix(0.30, 0.75, gust) * (1.0 + 0.5 * face);
+    slope += (mat2(0.28, -0.96, 0.96, 0.28) * c3.yz * 0.62 + mat2(0.92, 0.39, -0.39, 0.92) * c4.yz * 0.42) * fine;
     vec3 N = normalize(Ng - vec3(slope.x, 0.0, slope.y));
     // Detail lost to distance becomes roughness, so far water shimmers instead of flickering.
-    float lost = max(c0.w - dot(c0.yz, c0.yz), 0.0) * 0.06 + max(c1.w - dot(c1.yz, c1.yz), 0.0) * 0.8;
-    float rough2 = 0.0011 + lost;
+    float lost = max(c0.w - dot(c0.yz, c0.yz), 0.0) * 0.06 + max(c1.w - dot(c1.yz, c1.yz), 0.0) * 0.8 + (max(c3.w - dot(c3.yz, c3.yz), 0.0) * 0.38 + max(c4.w - dot(c4.yz, c4.yz), 0.0) * 0.18) * fine * fine;
+    float rough2 = 0.0005 + lost;
 
     float NV = max(dot(N, V), 0.02), NL = max(dot(N, L), 0.0);
     float fres = 0.02 + 0.98 * pow(1.0 - NV, 5.0) / (1.0 + 22.0 * rough2);
@@ -158,9 +164,9 @@ const fragmentShader = /* glsl */ `
     // Sun coming through the wave from behind. The crest is thin and glows turquoise; the foot is deep and stays blue.
     float thick = mix(8.0, 0.35, smoothstep(0.10, 1.05, vRise)) * (1.0 - 0.6 * vLip);
     float through = pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 2.0) * smoothstep(0.05, 0.5, vRise);
-    vec3 glow = uSunCol * exp(-vec3(1.15, 0.24, 0.20) * thick) * vec3(0.13, 0.44, 0.60) * through * 0.46;
+    vec3 glow = uSunCol * exp(-vec3(1.15, 0.24, 0.20) * thick) * vec3(0.10, 0.40, 0.56) * through * mix(0.46, 0.30, vLip);
     // Uneven water bends the light into soft vertical bands.
-    if (through > 0.0) glow *= 0.55 + 0.5 * vnoise(vec2(vGrid.x * 1.3, vGrid.y * 0.5 + uTime * 0.3)) + 0.3 * vnoise(vec2(vGrid.x * 5.5, vGrid.y * 1.3 + uTime * 0.7)) + clamp(dot(slope, vec2(0.6, 0.9)), -0.25, 0.35);
+    if (through > 0.0) glow *= 0.55 + 0.5 * vnoise(vec2(vGrid.x * 1.3, vGrid.y * 0.5 + uTime * 0.3)) + 0.3 * vnoise(vec2(vGrid.x * 5.5, vGrid.y * 1.3 + uTime * 0.7)) + clamp(dot(slope, vec2(0.9, 1.3)), -0.40, 0.55);
     inner = mix(inner, inner * 0.42, face * (1.0 - vLip)) + glow;
 
     // --- foam ---
@@ -182,7 +188,7 @@ const fragmentShader = /* glsl */ `
       dens = max(dens, (1.0 - edge) * broke * smoothstep(-16.0, 0.0, u) * step(u, 2.5) * 0.8);
       // The falling curtain streaks white; its leading edge is always broken up.
       float fly = 1.0 - smoothstep(-3.6, 2.2, d);
-      dens = max(dens, fly * (0.55 * vLip * smoothstep(0.40, 0.72, streak) + 0.5 * smoothstep(0.72, 1.0, vLip) * smoothstep(0.2, 0.9, fly)));
+      dens = max(dens, fly * (0.40 * vLip * smoothstep(0.45, 0.75, streak) + 0.5 * smoothstep(0.72, 1.0, vLip) * smoothstep(0.2, 0.9, fly)));
       // Once it has landed it is torn to froth, from its edge upwards.
       float torn = 1.0 - smoothstep(-7.5, -2.0, d);
       if (vLip > 0.0) dens = max(dens, torn * smoothstep(1.05 - torn, 1.5 - torn, vLip + (streak - 0.5) * 0.7));
@@ -202,8 +208,10 @@ const fragmentShader = /* glsl */ `
     dens = max(dens, shoreZone * (1.0 - smoothstep(0.05, 0.5, depth)) * (0.16 + 0.34 * smoothstep(0.35, 0.7, vnoise(vGrid * vec2(0.12, 0.5) + uTime * 0.05))));
 
     vec2 drift = vec2(vnoise(vGrid * 0.3 + uTime * 0.1), vnoise(vGrid * 0.3 + 9.0 - uTime * 0.1)) * 0.5;
-    vec2 f1 = vGrid * 0.21 + drift * 0.21;
-    float t1 = texture2D(uFoamTex, f1).r, t2 = texture2D(uFoamTex, vGrid.yx * 0.53 + 0.37).r, t3 = texture2D(uFoamTex, vGrid * 1.37 + drift).r;
+    // On the steep front of white water, measured down the front as well, or the texture smears into strings.
+    vec2 fg = vGrid + vec2(0.25, -1.0) * vWorld.y * whiteFront;
+    vec2 f1 = fg * 0.21 + drift * 0.21;
+    float t1 = texture2D(uFoamTex, f1).r, t2 = texture2D(uFoamTex, fg.yx * 0.53 + 0.37).r, t3 = texture2D(uFoamTex, fg * 1.37 + drift).r;
     float lace = t1 * 0.52 + t2 * 0.30 + t3 * 0.18;
     float soft = mix(0.07, 0.42, smoothstep(10.0, 80.0, dist)), line = 1.0 - dens * 1.05;
     // How deep the froth is here: a film at its edges, thick in the middle.
@@ -243,19 +251,28 @@ const fragmentShader = /* glsl */ `
     vec3 col = inner * (1.0 - fres) + refl * fres * (1.0 - shadow * 0.5);
 
     // Sun glitter (GGX).
-    vec3 H = normalize(L + V); float nh = max(dot(N, H), 0.0), a2 = rough2 + 0.0006;
+    vec3 H = normalize(L + V); float nh = max(dot(N, H), 0.0), a2 = rough2 + 0.0002;
     float D = a2 / (3.14159 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
     float fh = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-    col += uSunCol * min(D * fh * 0.25 / max(NV * 0.7 + 0.3, 0.1), 24.0) * step(0.0, dot(Ng, L)) * smoothstep(0.0, 0.08, NL) * (1.0 - foam) * (1.0 - shadow);
+    col += uSunCol * min(D * fh * 0.25 / max(NV * 0.7 + 0.3, 0.1), 60.0) * step(0.0, dot(Ng, L)) * smoothstep(0.0, 0.08, NL) * (1.0 - foam) * (1.0 - shadow);
 
     // Foam is thousands of bubbles: matt, bright, a little translucent, and raised enough to shade itself.
     if (foam > 0.004) {
       vec2 sunward = normalize(L.xz) * 0.09;
-      float relief = (lace - textureGrad(uFoamTex, f1 + sunward * 0.21, gx * 0.21, gy * 0.21).r * 0.52 - textureGrad(uFoamTex, (vGrid + sunward).yx * 0.53 + 0.37, gx.yx * 0.53, gy.yx * 0.53).r * 0.30 - textureGrad(uFoamTex, (vGrid + sunward * 0.4) * 1.37 + drift, gx * 1.37, gy * 1.37).r * 0.18);
-      float tex = textureGrad(uFoamTex, vGrid * 0.9, gx * 0.9, gy * 0.9).r, bumps = textureGrad(uFoamTex, vGrid * 0.33 + uTime * 0.01, gx * 0.33, gy * 0.33).r;
+      float relief = (lace - textureGrad(uFoamTex, f1 + sunward * 0.21, gx * 0.21, gy * 0.21).r * 0.52 - textureGrad(uFoamTex, (fg + sunward).yx * 0.53 + 0.37, gx.yx * 0.53, gy.yx * 0.53).r * 0.30 - textureGrad(uFoamTex, (fg + sunward * 0.4) * 1.37 + drift, gx * 1.37, gy * 1.37).r * 0.18);
+      float tex = textureGrad(uFoamTex, fg * 0.9, gx * 0.9, gy * 0.9).r, bumps = textureGrad(uFoamTex, fg * 0.33 + uTime * 0.01, gx * 0.33, gy * 0.33).r;
       vec3 Nf = normalize(Ng + (vec3(tex, bumps, t2) - 0.5) * 0.5);
       float wrap = clamp(dot(Nf, L) * 0.6 + 0.4 + relief * (1.0 - smoothstep(12.0, 45.0, dist)) * 0.9, 0.0, 1.3);
-      vec3 fc = vec3(0.84, 0.90, 0.93) * (uSunCol * (wrap * 0.34 + 0.10 * through) + uSkyCol * (0.80 + 0.35 * Nf.y));
+      // Heaped-up water is all billows: each one bright towards the sun, blue-grey in the folds.
+      float fold = 1.0;
+      if (whiteFront > 0.05) {
+        vec2 b = fg + vec2(0.0, uTime * 1.6), to = vec2(0.10, -0.24);
+        float h0 = vnoise(b * 1.25) + 0.55 * vnoise(b * 3.1 + 5.0) + 0.3 * vnoise(b * 7.3), h1 = vnoise((b + to) * 1.25) + 0.55 * vnoise((b + to) * 3.1 + 5.0) + 0.3 * vnoise((b + to) * 7.3);
+        wrap = mix(wrap, clamp(0.55 + (h0 - h1) * 1.5, 0.0, 1.35), whiteFront * 0.75);
+        fold = mix(1.0, 0.62 + 0.42 * smoothstep(0.45, 1.25, h0), whiteFront);
+      }
+      // Light bounces about inside until it is nearly white, so its shade is pale and only faintly blue.
+      vec3 fc = vec3(0.93, 0.95, 0.95) * (uSunCol * (wrap * 0.36 + 0.10 * through) + vec3(0.47, 0.52, 0.56) * (0.86 + 0.35 * Nf.y) * fold);
       // Thin froth lets the water's own colour through.
       fc = mix(fc * vec3(0.70, 0.92, 0.95), fc, smoothstep(0.0, 0.7, max(froth, dens - 0.35)));
       fc *= mix(0.80, 1.08, smoothstep(0.1, 0.9, lace)) * mix(1.0, 0.82 + 0.3 * tex, whiteFront);
@@ -326,7 +343,7 @@ export class Ocean {
       }`,
     )
     // Dense where the wave is, sparse at the horizon; the grid slides along with the action.
-    const cols = Math.round(250 * detail)
+    const cols = Math.round(300 * detail)
     const rows = Math.round(340 * detail)
     const geo = new THREE.PlaneGeometry(2, 2, cols, rows).rotateX(-Math.PI / 2)
     const pos = geo.attributes.position
@@ -334,7 +351,7 @@ export class Ocean {
       const x = pos.getX(i)
       const z = pos.getZ(i)
       const far = (s: number, k: number) => k * s + 40 * s ** 3 + 2400 * Math.abs(s) ** 9 * Math.sign(s)
-      pos.setXYZ(i, far(x, 17), 0, far(z, 7.5))
+      pos.setXYZ(i, far(x, 14), 0, far(z, 7.5))
     }
     this.mesh = new THREE.Mesh(
       geo,

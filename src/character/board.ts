@@ -168,7 +168,7 @@ export class Leash {
     a.y += 0.06
     a.z -= 0.04
     root.worldToLocal(board.localToWorld(b.copy(PLUG)))
-    const slack = Math.max(0.15, 2.1 - a.distanceTo(b)) * (loose ? 0.15 : 0.5 - 0.36 * under)
+    const slack = Math.max(0.15, 2.1 - a.distanceTo(b)) * (loose ? 0.15 : 0.34 - 0.2 * under)
     const n = at.length
     for (let i = 0; i < n; i++) {
       const t = i / (n - 1)
@@ -176,7 +176,7 @@ export class Leash {
       const bow = 4 * t * (1 - t)
       p.lerpVectors(a, b, t)
       p.z -= slack * bow
-      p.x += Math.sin(t * 7 + time * 3.1) * 0.05 * bow + 0.1 * bow
+      p.x += Math.sin(t * 7 + time * 3.1) * 0.09 * bow + 0.16 * bow
       p.y += Math.sin(t * 11 - time * 5) * 0.012 * bow - bow * (loose ? 0.05 : 0.16)
       // Lie on the deck, not through it; float where there is no board.
       if (!loose && under < 0.5) p.y = Math.max(p.y, p.z > -1.24 && Math.abs(p.x) < 0.26 && a.y > 0 ? DECK + 0.02 : a.y > 0 ? 0.015 : -1)

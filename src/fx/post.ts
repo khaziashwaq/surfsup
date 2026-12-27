@@ -18,7 +18,7 @@ export function makeComposer(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   composer.addPass(underwater)
   const motion = blur ? new MotionBlur(camera, depth) : undefined
   if (motion) composer.addPass(motion)
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.025, 0.35, 2.8))
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.035, 0.45, 2.8))
   composer.addPass(new OutputPass())
   const grade = new ShaderPass({
     uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uDrip: { value: 0 } },

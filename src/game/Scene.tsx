@@ -5,6 +5,7 @@ import { useGLTF } from '@react-three/drei'
 import { titleShot } from '../camera/titleShot'
 import { Surfer, type SurferData } from '../character/Surfer'
 import { full, low, quality } from '../core/device'
+import { loadSounds } from '../audio/Sound'
 import { damp, lerp } from '../core/math'
 import { Sharpness } from '../core/pace'
 import { useGame } from '../core/store'
@@ -24,6 +25,7 @@ type With = { session: Session }
 /** Systems that others further down need. */
 type Works = { sky?: Sky; ocean?: Ocean; water?: UnderwaterPass }
 const file = (name: string) => import.meta.env.BASE_URL + name
+loadSounds(file)
 
 /** Where he stands on the title screen. */
 const BEACH = new THREE.Vector3(0.5, landHeight(0.5, 109.5), 109.5)
@@ -168,8 +170,10 @@ function SurferActor({ session, figure, data, skin }: With & { figure: THREE.Gro
   useFrame(({ camera, scene }) => {
     surfer.environment = scene.environment
     eye.copy(camera.position)
-    if (session.playing) surfer.update(session.dt, session.surf, session.tumble, session.time, eye)
-    else surfer.stand(session.real, session.time, BEACH, Math.PI + 0.12, eye)
+    if (!session.playing) return surfer.stand(session.real, session.time, BEACH, Math.PI + 0.12, eye)
+    const had = surfer.strokes
+    surfer.update(session.dt, session.surf, session.tumble, session.time, eye)
+    if (surfer.strokes !== had) session.stroke()
   }, Phase.character)
   return <primitive object={group} />
 }

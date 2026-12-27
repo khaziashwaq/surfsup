@@ -16,7 +16,7 @@ const airFragment = /* glsl */ `
   varying vec2 vUv; uniform vec3 uSunDir;
   const float GROUND = 6360.0, SPACE = 6420.0;
   const vec3 RAY = vec3(5.802, 13.558, 33.1) * 1e-3, OZONE = vec3(0.650, 1.881, 0.085) * 1e-3;
-  const float MIE = 6.5e-3, MIE_LOST = 7.2e-3;
+  const float MIE = 4.4e-3, MIE_LOST = 4.9e-3;
   vec3 air(float h) { return vec3(exp(-h / 8.0), exp(-h / 1.2), max(0.0, 1.0 - abs(h - 25.0) / 15.0)); }
   vec3 lost(vec3 a) { return RAY * a.x + MIE_LOST * a.y + OZONE * a.z; }
   float leave(vec3 p, vec3 d) { float b = dot(p, d), c = dot(p, p) - SPACE * SPACE; return -b + sqrt(max(b * b - c, 0.0)); }
@@ -72,15 +72,18 @@ const cloudFragment = /* glsl */ `
   float density(vec3 p, float h, bool fine) {
     vec3 q = p + vec3(4.5, 0.0, 3.0) * uWhen; q.xz += h * vec2(260.0, 160.0); // tops lean with the wind
     float field = texture(uBlock, vec3(q.xz / 21000.0, 0.31)).b * 0.65 + texture(uBlock, vec3(q.zx / 8300.0, 0.77)).b * 0.35;
-    float cover = smoothstep(0.46, 0.65, field) * 0.74;
-    float tall = mix(0.30, 1.0, smoothstep(0.50, 0.70, field));
+    float cover = smoothstep(0.48, 0.60, field) * 0.84;
+    if (cover < 0.42) return 0.0; // a puff all on its own looks like a stone hung in the sky
+    float tall = mix(0.34, 1.0, smoothstep(0.52, 0.66, field));
     float shape = smoothstep(0.0, 0.07, h) * smoothstep(tall, tall * 0.35, h);
-    float n = texture(uBlock, q / 3100.0).r * 0.75 + texture(uBlock, q / 1300.0).r * 0.25;
+    float n = texture(uBlock, q / vec3(4300.0, 3100.0, 4300.0)).r * 0.55 + texture(uBlock, q.zyx / 1900.0 + 0.3).r * 0.30 + texture(uBlock, q.xzy / 980.0).b * 0.15;
     float d = clamp((n * 1.35 * shape - (1.0 - cover)) / max(cover, 0.01), 0.0, 1.0);
     if (d <= 0.0 || !fine) return d;
-    float curl = texture(uBlock, (q + vec3(0.0, uWhen * 1.5, 0.0)) / 760.0).g * 0.55 + texture(uBlock, q / 270.0).g * 0.45;
+    float curl = texture(uBlock, (q + vec3(0.0, uWhen * 1.5, 0.0)) / 760.0).g * 0.50 + texture(uBlock, q.zxy / 290.0).g * 0.50;
     curl = mix(1.0 - curl, curl, clamp(h * 5.0, 0.0, 1.0)); // wispy underneath, cauliflower on top
-    return clamp((d - (1.0 - curl) * 0.58) / 0.42, 0.0, 1.0);
+    // Small clouds are being torn apart: ragged and see-through. Big ones hold together.
+    float torn = mix(0.80, 0.62, smoothstep(0.42, 0.80, cover));
+    return clamp((d - (1.0 - curl) * torn) / (1.0 - torn), 0.0, 1.0) * mix(0.35, 1.0, smoothstep(0.42, 0.72, cover));
   }
   float hg(float mu, float g) { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5)); }
   void main() {
@@ -101,7 +104,7 @@ const cloudFragment = /* glsl */ `
         for (int k = 0; k < 5; k++, s *= 1.9) { vec3 q = p + uSunDir * s; shade += density(q, h + uSunDir.y * s / (HIGH - LOW), k < 2) * s * 0.9; }
         float od = den * 0.045 * ds, sun = shade * 0.045;
         // Light goes on bouncing long after the straight beam has gone, which is why thick cloud is still bright.
-        vec3 lit = uSunCol * PI * (phase * exp(-sun) + soft * 0.55 * exp(-sun * 0.26) + 0.045 * exp(-sun * 0.07)) * (1.0 - 0.7 * exp(-den * 7.0 - 0.4) * step(mu, 0.6));
+        vec3 lit = uSunCol * PI * (phase * exp(-sun) + soft * 0.55 * exp(-sun * 0.26) + 0.075 * exp(-sun * 0.07)) * (1.0 - 0.7 * exp(-den * 7.0 - 0.4) * step(mu, 0.6));
         lit += uSkyCol * mix(vec3(0.42, 0.44, 0.46), vec3(0.95, 1.0, 1.08), smoothstep(0.0, 0.8, h)) * (0.65 + 0.35 * h);
         float take = 1.0 - exp(-od); col += through * take * lit; far += through * take * t; seen += through * take; through *= 1.0 - take;
         if (through < 0.01) break;
@@ -126,7 +129,9 @@ const lookGLSL = /* glsl */ `
   vec3 look(vec3 d, float disc) {
     vec2 m = toMap(d); vec4 c = mix(textureLod(uOld, m, 0.0), textureLod(uNew, m, 0.0), uMix);
     vec3 s = textureLod(uAir, m, 0.0).rgb;
-    s += vec3(1.0, 0.86, 0.6) * smoothstep(0.99990, 0.99996, dot(d, uSunDir)) * disc;
+    // The sun itself, half a degree across, and the glare any eye or lens spreads round it.
+    float mu = dot(d, uSunDir);
+    s += vec3(1.0, 0.86, 0.6) * (smoothstep(0.999972, 0.999986, mu) * disc + 6.0 * exp(-(1.0 - mu) * 5200.0) + 0.9 * exp(-(1.0 - mu) * 1100.0) + 0.4 * exp(-(1.0 - mu) * 260.0));
     s = s * c.a + c.rgb;
     return mix(s, vec3(0.05, 0.13, 0.15), smoothstep(0.0, -0.1, d.y));
   }`
@@ -187,7 +192,7 @@ export class Sky {
       fragmentShader: `${lookGLSL} varying vec3 vDir; void main() { gl_FragColor = vec4(look(normalize(vDir), ${disc.toFixed(1)}), 1.0); }`,
     })
     const ball = new THREE.SphereGeometry(10, 32, 16)
-    this.box.add(new THREE.Mesh(ball, dome(30, THREE.BackSide)))
+    this.box.add(new THREE.Mesh(ball, dome(90, THREE.BackSide)))
     this.cube = new THREE.WebGLCubeRenderTarget(amount.cube, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
     this.eye = new THREE.CubeCamera(0.1, 20, this.cube)
     this.eye.update(gl, this.box)
@@ -196,7 +201,7 @@ export class Sky {
     pmrem.dispose()
     shared.uSky.value = this.cube.texture
 
-    const seen = new THREE.Mesh(ball, dome(30, THREE.BackSide))
+    const seen = new THREE.Mesh(ball, dome(90, THREE.BackSide))
     seen.frustumCulled = false
     seen.renderOrder = 900 // last of the solid things, so only the sky that shows is paid for
     scene.add(seen)

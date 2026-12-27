@@ -51,6 +51,10 @@ export class Surfer {
   private load = 0 // how hard the wave is pushing up through his legs
   private pose: Pose = SIT
   private stroke = 0
+  /** Counts every hand put into the water. */
+  get strokes() {
+    return Math.floor(this.stroke / Math.PI)
+  }
   private afoot = 0 // 1 when he is walking, 0 on the board
   private afloat = 1 // whether the board floats beside him or is carried
   private pace = 0
@@ -338,7 +342,7 @@ export class Surfer {
     this.stroke += dt * (3.6 + 2.8 * surf.arms)
     const arm = (s: 1 | -1) => {
       // Reach, catch, pull through the water, recover over the top.
-      const a = this.stroke + (s > 0 ? 0 : Math.PI)
+      const a = (s > 0 ? 0 : Math.PI) - this.stroke
       const c = Math.cos(a)
       const d = Math.sin(a)
       const h = s > 0 ? PRONE.handL : PRONE.handR
@@ -350,7 +354,7 @@ export class Surfer {
         palm: [0, -0.8, -0.6] as V3,
       }
     }
-    const roll = Math.sin(this.stroke) * 0.14
+    const roll = Math.sin(this.stroke) * -0.14
     return { ...PRONE, handL: arm(1), handR: arm(-1), chestFront: [roll, -1, 0.55], look: [roll * 0.4, 0.02 + Math.sin(time) * 0.02, 1] }
   }
 
@@ -425,7 +429,8 @@ function skinMaterial(map: THREE.Texture) {
   })
   m.color.setRGB(1.0, 1.24, 1.36) // the photo runs red under a low sun
   m.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader.replace(
+    // The sun on wet skin is bright, but never a lamp: past this it would flare on the lens.
+    s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(2.2));').replace(
       '#include <lights_fragment_end>',
       `#include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
@@ -455,7 +460,7 @@ function droplets() {
     }
   }
   for (let i = 0; i < 900; i++) bump(Math.random() * N, Math.random() * N, 2 + Math.random() * 5, 0.05, 1)
-  for (let i = 0; i < 110; i++) bump(Math.random() * N, Math.random() * N, 2 + 7 * Math.random() ** 2.5, 0.75, 1 + Math.random() * 0.6)
+  for (let i = 0; i < 150; i++) bump(Math.random() * N, Math.random() * N, 1.6 + 5 * Math.random() ** 4, 0.75, 1 + Math.random() * 0.6)
   const data = new Uint8Array(N * N * 4)
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const at = (a: number, b: number) => h[((b + N) % N) * N + ((a + N) % N)]
@@ -464,7 +469,7 @@ function droplets() {
   }
   const t = new THREE.DataTexture(data, N, N)
   t.wrapS = t.wrapT = THREE.RepeatWrapping
-  t.repeat.setScalar(11)
+  t.repeat.setScalar(17)
   t.generateMipmaps = true
   t.minFilter = THREE.LinearMipmapLinearFilter
   t.magFilter = THREE.LinearFilter
