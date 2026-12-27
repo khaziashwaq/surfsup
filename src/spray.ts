@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 
-const COUNT = 900
+const COUNT = 1400
 
 export class Spray {
   private pos = new Float32Array(COUNT * 3)
@@ -21,9 +21,9 @@ export class Spray {
         uniforms: { uScale: { value: 1 } },
         vertexShader: `attribute float life; varying float vLife; uniform float uScale;
           void main() { vLife = life; vec4 p = modelViewMatrix * vec4(position, 1.0);
-            gl_PointSize = min(90.0, uScale * (0.05 + 0.10 * (1.0 - life)) / -p.z); gl_Position = projectionMatrix * p; }`,
+            gl_PointSize = min(90.0, uScale * (0.018 + 0.075 * (1.0 - life)) / -p.z); gl_Position = projectionMatrix * p; }`,
         fragmentShader: `varying float vLife; void main() { float r = length(gl_PointCoord - 0.5);
-          gl_FragColor = vec4(1.0, 0.97, 0.93, smoothstep(0.5, 0.1, r) * min(vLife * 1.6, 0.8)); }`,
+          gl_FragColor = vec4(1.55, 1.45, 1.32, smoothstep(0.5, 0.15, r) * min(vLife * 1.5, 0.75)); }`,
       }),
     )
     points.frustumCulled = false

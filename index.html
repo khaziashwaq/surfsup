@@ -15,9 +15,10 @@
         <div><dt>↑</dt><dd>hold to paddle</dd></div>
         <div><dt>Space</dt><dd>pop up</dd></div>
         <div><dt>← →</dt><dd>steer</dd></div>
+        <div><dt>E</dt><dd>throw a shaka</dd></div>
         <div><dt>M</dt><dd>mute</dd></div>
       </dl>
-      <button id="start">Paddle out</button>
+      <button id="start" disabled>Getting the board…</button>
     </div>
 
     <div id="hud">
@@ -36,10 +37,12 @@
     <div id="touch">
       <button data-action="left" aria-label="Steer left">◀</button>
       <button data-action="right" aria-label="Steer right">▶</button>
+      <button data-action="shaka" aria-label="Throw a shaka">🤙</button>
       <span></span>
       <button data-action="paddle">Paddle</button>
       <button data-action="pop">Pop up</button>
     </div>
+    <div id="fade"></div>
     <div id="build"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -1,48 +1,87 @@
 import * as THREE from 'three'
-import { Sim, clamp, lerp, openFace, smoothstep, waveSize, type Mode } from './sim'
-import { Water, SUN } from './water'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { Sim, clamp, lerp, openFace, smoothstep, type Mode } from './sim'
+import { SUN, SUN_COLOR, SUN_STRENGTH } from './light'
+import { makeSky } from './sky'
+import { Ocean, Whitewater } from './ocean'
+import { landHeight, makeLand, setWind } from './land'
 import { Surfer } from './surfer'
 import { Spray } from './spray'
 import { Sound } from './audio'
 
-// PROTOTYPE: one job, to find out whether catching a wave feels good.
 declare const __COMMIT__: string
 const $ = (id: string) => document.getElementById(id)!
 $('build').textContent = `prototype ${__COMMIT__}`
+const touch = matchMedia('(pointer: coarse)').matches
+const low = location.search.includes('low') // for machines without a real graphics card
 
+// ---- renderer and film look ----
 const scene = new THREE.Scene()
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500)
-const renderer = new THREE.WebGLRenderer({ antialias: true })
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+const camera = new THREE.PerspectiveCamera(50, 1, 0.12, 4000)
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
+renderer.toneMapping = THREE.AgXToneMapping
+renderer.toneMappingExposure = 0.82
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFShadowMap
 document.body.prepend(renderer.domElement)
 
-const sunLight = new THREE.DirectionalLight('#ffd9a8', 2.4)
-sunLight.position.copy(SUN).multiplyScalar(50)
-const fill = new THREE.DirectionalLight('#cfe6ff', 1.4)
-fill.position.set(-10, 25, 40)
-scene.add(sunLight, fill, new THREE.HemisphereLight('#ffe0c4', '#2a7a88', 1.8))
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: low ? 0 : 4 }))
+composer.addPass(new RenderPass(scene, camera))
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.05, 0.4, 2.6))
+composer.addPass(new OutputPass())
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uDunk: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float uTime; uniform float uDunk; varying vec2 vUv;
+    void main() {
+      vec2 uv = vUv + uDunk * 0.012 * vec2(sin(vUv.y * 14.0 + uTime * 6.0), cos(vUv.x * 11.0 + uTime * 5.0));
+      vec3 c = texture2D(tDiffuse, uv).rgb;
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 1.26);              // AgX is gentle: give back some colour
+      c = mix(c, c * c * (3.0 - 2.0 * c), 0.6); // and contrast
+      c *= mix(vec3(0.97, 1.0, 1.04), vec3(1.035, 1.0, 0.955), smoothstep(0.1, 0.8, l));
+      c = mix(c, vec3(0.42, 0.66, 0.68) * (0.6 + 0.6 * l), uDunk * 0.65);
+      c *= 1.0 - 0.32 * dot(vUv - 0.5, vUv - 0.5) * 1.6;
+      c += (fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 91.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.014;
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+})
+composer.addPass(grade)
 
-const water = new Water(scene)
-const surfer = new Surfer(scene)
+const sunLight = new THREE.DirectionalLight(SUN_COLOR, SUN_STRENGTH)
+sunLight.castShadow = true
+sunLight.shadow.mapSize.set(2048, 2048)
+sunLight.shadow.normalBias = 0.012
+sunLight.shadow.radius = 2.5
+Object.assign(sunLight.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 60 })
+// Light thrown back off the bright sand and sea, like a photographer's reflector.
+const bounce = new THREE.DirectionalLight('#fff2e2', 2.3)
+bounce.position.set(-0.45, 0.35, 1)
+scene.add(sunLight, sunLight.target, bounce)
+
+makeLand(scene)
+const [skyPhoto, foamTex, surfer] = await Promise.all([
+  new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}sky.webp`),
+  new THREE.TextureLoader().loadAsync(`${import.meta.env.BASE_URL}foam.webp`),
+  Surfer.load(scene),
+]).catch((error) => {
+  $('start').textContent = 'Could not load. Refresh to try again'
+  throw error
+})
+const sky = makeSky(renderer, scene, skyPhoto, low ? 256 : 1024)
+const ocean = new Ocean(scene, sky, foamTex, low ? 0.5 : touch ? 0.7 : 1)
+new Whitewater(scene, ocean.waveUniform, ocean.timeUniform, touch ? 700 : 1500)
 const spray = new Spray(scene)
-addBeach()
-
-function addBeach() {
-  const sand = new THREE.Mesh(new THREE.PlaneGeometry(900, 160, 1, 1), new THREE.MeshStandardMaterial({ color: '#e9c08f', roughness: 1 }))
-  sand.rotation.x = -Math.PI / 2 - 0.05
-  sand.position.set(0, 3.2, 172)
-  scene.add(sand)
-  const hills = new THREE.MeshStandardMaterial({ color: '#5d7f6b', roughness: 1, flatShading: true })
-  for (const [x, z, r, h] of [[-330, 120, 90, 60], [-250, 170, 80, 38], [320, 110, 95, 70], [240, 170, 85, 40], [-90, 260, 110, 34], [80, 270, 120, 42]]) {
-    const hill = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), hills)
-    hill.scale.set(r, h, r * 0.8)
-    hill.position.set(x, -4, z)
-    scene.add(hill)
-  }
-}
+$('start').removeAttribute('disabled')
+$('start').textContent = 'Paddle out'
 
 const sim = new Sim()
-Object.assign(window, { sim }) // handy while tuning
+Object.assign(window, { sim, surfer, camera }) // handy while tuning
 let sound: Sound | undefined
 let playing = false
 let everCaught = false
@@ -59,10 +98,11 @@ function nextRound() {
 const held = new Set<string>()
 let popQueued = false
 const KEYS: Record<string, string> = {
-  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'paddle', KeyW: 'paddle', Space: 'pop', Enter: 'pop',
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'paddle', KeyW: 'paddle', Space: 'pop', Enter: 'pop', KeyE: 'shaka',
 }
 function press(action: string) {
   held.add(action)
+  if (action === 'shaka') surfer.throwShaka(performance.now() / 1000)
   if (action !== 'pop') return
   if (!playing) start()
   else if (sim.mode === 'prone') popQueued = true
@@ -93,6 +133,9 @@ $('result').addEventListener('click', () => press('pop'))
 function start() {
   if (playing) return
   playing = true
+  sim.reset()
+  $('fade').classList.add('go')
+  camera.fov = 60
   document.body.classList.add('playing')
   sound = new Sound()
   sound.resume()
@@ -100,11 +143,24 @@ function start() {
 
 // ---- camera ----
 let side = 1 // direction of the open face: +1 is the rider's left
-const camOffset = new THREE.Vector3(0, 2, 5.5)
-const camLook = new THREE.Vector3(0, 1, -12)
+const camOffset = new THREE.Vector3(0, 1.4, 4)
+const camLook = new THREE.Vector3(0, 0.8, -8)
 const wantOffset = new THREE.Vector3()
 const wantLook = new THREE.Vector3()
+const BEACH = new THREE.Vector3(0.5, 0, 109.5)
+BEACH.y = landHeight(BEACH.x, BEACH.z)
 let shake = 0
+
+function beachCamera(time: number) {
+  const portrait = camera.aspect < 1
+  const drift = Math.sin(time * 0.11)
+  // He stands to the right of the title, with the break behind him.
+  const off = portrait ? new THREE.Vector3(-0.2 + drift * 0.3, 1.25, 4.6) : new THREE.Vector3(-1.25 + drift * 0.45, 1.35, 3.5)
+  camera.position.copy(BEACH).add(off)
+  camera.lookAt(BEACH.x + (portrait ? 0 : -1.0), BEACH.y + (portrait ? 0.75 : 1.12), BEACH.z)
+  camera.fov = portrait ? 50 : 42
+  camera.updateProjectionMatrix()
+}
 
 function updateCamera(dt: number, time: number) {
   const { mode, x, y, z } = sim
@@ -113,34 +169,45 @@ function updateCamera(dt: number, time: number) {
   if (mode === 'stand' && Math.abs(sim.vx) > 2.5) side = Math.sign(sim.vx)
   let rate = 3.2
   if (mode === 'sit') {
-    wantOffset.set(0, 1.9, 5)
-    wantLook.set(0, 0.6, -12)
+    wantOffset.set(0.9, 1.35, 3.7)
+    wantLook.set(-0.5, 0.75, -9)
   } else if (mode === 'prone' || (mode === 'done' && sim.rideTime === 0)) {
-    wantOffset.set(-side * 4.4, 1.9, 4.6)
-    wantLook.set(side * 1.6, 0.6, -1.8)
+    wantOffset.set(-side * 3.0, 1.15, 3.5)
+    wantLook.set(side * 1.1, 0.45, -1.4)
   } else if (mode === 'stand') {
-    wantOffset.set(-side * 5, sim.inBarrel ? 1.3 : 1.9, 3.1)
-    wantLook.set(side * 5, 0.7, -0.5)
+    if (sim.inBarrel) {
+      // Look back into the tube from just in front of him.
+      wantOffset.set(side * 3.1, 0.75, 1.5)
+      wantLook.set(-side * 1.2, 0.75, -0.5)
+    } else {
+      wantOffset.set(-side * 3.7, 1.25, 3.0)
+      wantLook.set(side * 3.2, 0.85, -0.55)
+    }
     rate = 4
+  } else if (mode === 'done') {
+    // Swing round in front of him for the shaka.
+    wantOffset.set(side * 1.5 + Math.sin(time * 0.4) * 0.3, 1.5, 3.1)
+    wantLook.set(-side * 0.1, 0.72, 0)
+    rate = 2.4
   } else {
-    wantOffset.set(-side * 5.5, 3.2, 6)
+    wantOffset.set(-side * 4, 2.2, 5)
     wantLook.set(0, 0.4, 0)
-    rate = 1.6
+    rate = 1.8
   }
   const k = 1 - Math.exp(-dt * rate)
   camOffset.lerp(wantOffset, k)
   camLook.lerp(wantLook, k)
   const open = w ? openFace(w, x) : 99
-  const rumble = mode === 'stand' ? 0.025 * smoothstep(5, 9, sim.speed) + 0.05 * (1 - smoothstep(-1, 5, open)) : 0
-  shake = lerp(shake, mode === 'wipeout' ? 0.22 * Math.exp(-sim.modeTime * 2.5) : rumble, 1 - Math.exp(-dt * 10))
+  const rumble = mode === 'stand' ? 0.012 * smoothstep(5, 9, sim.speed) + 0.03 * (1 - smoothstep(-1, 5, open)) : 0
+  shake = lerp(shake, mode === 'wipeout' ? 0.2 * Math.exp(-sim.modeTime * 2.5) : rumble, 1 - Math.exp(-dt * 10))
   camera.position.set(x + camOffset.x, y + camOffset.y, z + camOffset.z)
-  camera.position.y = Math.max(camera.position.y, sim.height(camera.position.x, camera.position.z) + 0.8)
+  camera.position.y = Math.max(camera.position.y, sim.height(camera.position.x, camera.position.z) + 0.55)
   camera.position.x += Math.sin(time * 37) * shake
   camera.position.y += Math.sin(time * 43 + 1) * shake
   camera.lookAt(x + camLook.x, y + camLook.y, z + camLook.z)
-  camera.rotateZ(mode === 'stand' ? sim.turn * 0.05 : 0)
+  camera.rotateZ(mode === 'stand' ? sim.turn * 0.06 : 0)
   const portrait = clamp(1.2 - camera.aspect, 0, 0.7) * 22
-  const fov = portrait + (mode === 'stand' ? 60 + 20 * smoothstep(4, 9, sim.speed) : sim.caught ? 52 : 58)
+  const fov = portrait + (mode === 'stand' ? 54 + 18 * smoothstep(4, 9, sim.speed) : mode === 'done' ? 44 : sim.caught ? 46 : 52)
   camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-dt * 3.5))
   camera.updateProjectionMatrix()
 }
@@ -148,18 +215,8 @@ function updateCamera(dt: number, time: number) {
 // ---- effects ----
 let sprayDebt = 0
 function updateSpray(dt: number) {
-  for (const w of sim.waves) {
-    if (w.out <= 0 || Math.abs(w.z - sim.z) > 60) continue
-    const size = waveSize(w)
-    for (const s of [-1, 1]) {
-      if (Math.random() > dt * 70) continue
-      const edge = w.peakX + s * Math.sqrt((w.out + 2) ** 2 - 4)
-      const px = edge - s * Math.random() * 9
-      spray.emit(px, size * (0.5 + Math.random() * 0.5), w.z + 1 + Math.random() * 1.2, s, 1.6, 3.5, 1.3)
-    }
-  }
   if (sim.mode === 'stand') {
-    sprayDebt += dt * sim.speed * (3 + 16 * Math.abs(sim.turn))
+    sprayDebt += dt * sim.speed * (7 + 34 * Math.abs(sim.turn))
     const fx = Math.sin(sim.heading)
     const fz = Math.cos(sim.heading)
     for (; sprayDebt > 1; sprayDebt--) {
@@ -169,7 +226,7 @@ function updateSpray(dt: number) {
   }
 }
 
-function onModeChange(from: Mode) {
+function onModeChange(from: Mode, time: number) {
   if (sim.mode === 'stand') {
     everCaught = true
     sound?.thump()
@@ -178,6 +235,7 @@ function onModeChange(from: Mode) {
     sound?.thump()
     for (let i = 0; i < 160; i++) spray.emit(sim.x, sim.y + 0.2, sim.z, sim.vx * 0.4, 3, sim.vz * 0.5, 2.6)
   }
+  if (from === 'stand' && sim.mode === 'done') surfer.throwShaka(time + 0.35, 5)
   if (from === 'stand') {
     newBest = sim.rideDistance > best
     if (newBest) {
@@ -191,7 +249,6 @@ function onModeChange(from: Mode) {
 const set = (id: string, text: string) => {
   if ($(id).textContent !== text) $(id).textContent = text
 }
-const touch = matchMedia('(pointer: coarse)').matches
 const key = touch
   ? { paddle: 'PADDLE', pop: 'POP UP', left: '◀', right: '▶' }
   : { paddle: '↑', pop: 'SPACE', left: '←', right: '→' }
@@ -235,53 +292,99 @@ function updateHud() {
 }
 
 // ---- loop ----
+let quality = 1
 function resize() {
+  const ratio = Math.min(devicePixelRatio, touch ? 1.5 : 2) * quality
+  renderer.setPixelRatio(ratio)
   renderer.setSize(innerWidth, innerHeight)
+  composer.setPixelRatio(ratio)
+  composer.setSize(innerWidth, innerHeight)
   camera.aspect = innerWidth / innerHeight
 }
 addEventListener('resize', resize)
 resize()
+
+// Trade a little sharpness for smoothness on slower machines.
+let frames = 0
+let since = performance.now()
+addEventListener('visibilitychange', () => {
+  frames = 0
+  since = performance.now()
+})
+function keepSmooth(now: number) {
+  if (low || location.search.includes('full')) return
+  frames++
+  if (now - since < 1500) return
+  const ms = (now - since) / frames
+  frames = 0
+  since = now
+  const next = clamp(ms > 24 ? quality * 0.82 : ms < 13 ? quality * 1.08 : quality, 0.45, 1)
+  if (Math.abs(next - quality) > 0.02) {
+    quality = next
+    resize()
+  }
+}
 
 const STEP = 1 / 120
 let last = 0
 let pending = 0
 let slow = 1
 let focusZ = 0
+let dunk = 0
+const eye = new THREE.Vector3()
 renderer.setAnimationLoop((ms) => {
+  keepSmooth(ms)
   const time = ms / 1000
   const real = Math.min(time - last, 0.1)
   last = time
   // Time stretches for a moment as the wave picks you up.
-  const lifted = sim.mode === 'prone' && sim.caught
+  const lifted = playing && sim.mode === 'prone' && sim.caught
   slow = lerp(slow, lifted ? 0.45 : 1, 1 - Math.exp(-real * (lifted ? 10 : 6)))
   const dt = real * slow
 
-  if (playing) {
-    pending += dt
-    while (pending >= STEP) {
-      pending -= STEP
-      const from = sim.mode
-      sim.step(STEP, {
-        paddle: held.has('paddle'),
-        popUp: popQueued,
-        steer: Number(held.has('left')) - Number(held.has('right')),
-      })
-      popQueued = false
-      if (sim.mode !== from) onModeChange(from)
-    }
-    if (sim.mode === 'wipeout' && sim.modeTime > 3) nextRound()
-    if (sim.mode === 'done' && sim.modeTime > 5) nextRound()
+  pending += dt
+  while (pending >= STEP) {
+    pending -= STEP
+    const from = sim.mode
+    sim.step(STEP, playing
+      ? { paddle: held.has('paddle'), popUp: popQueued, steer: Number(held.has('left')) - Number(held.has('right')) }
+      : { paddle: false, popUp: false, steer: 0 })
+    popQueued = false
+    if (playing && sim.mode !== from) onModeChange(from, time)
   }
+  if (sim.mode === 'wipeout' && sim.modeTime > 3) nextRound()
+  if (sim.mode === 'done' && sim.modeTime > (sim.rideTime > 0 ? 7 : 4)) nextRound()
 
+  setWind(time)
   updateSpray(dt)
   spray.update(dt)
-  surfer.update(dt, sim, time)
-  updateCamera(real, time)
+  if (playing) {
+    updateCamera(real, time)
+    surfer.update(dt, sim, time, eye.copy(camera.position))
+  } else {
+    beachCamera(time)
+    surfer.stand(real, time, BEACH, 0.12, eye.copy(camera.position))
+  }
   const w = sim.nearest
-  const focus = w && Math.abs(w.z - sim.z) < 14 ? w.z + 1 : sim.z
+  const focus = !playing ? 97 : w && Math.abs(w.z - sim.z) < 14 ? w.z + 1.2 : sim.z
   focusZ = Math.abs(focus - focusZ) > 30 ? focus : lerp(focusZ, focus, 1 - Math.exp(-real * 5))
-  water.update(time, sim.waves, sim.x, focusZ)
-  sound?.update(sim)
-  if (playing) updateHud()
-  renderer.render(scene, camera)
+  const centre = playing ? sim : { x: BEACH.x, z: 92 }
+  ocean.update(renderer, dt, time, sim.waves, { x: centre.x, z: focusZ }, {
+    x: centre.x, z: centre.z, heading: sim.heading,
+    visible: playing && sim.mode !== 'wipeout' ? 1 : 0,
+    trail: playing && sim.mode === 'stand' ? 0.35 + 0.4 * Math.abs(sim.turn) : 0,
+    splash: playing && sim.mode === 'wipeout' ? Math.max(0, 0.9 - sim.modeTime) : 0,
+  })
+  const subject = playing ? eye.set(sim.x, sim.y + 0.6, sim.z) : eye.copy(BEACH).setY(BEACH.y + 0.9)
+  sunLight.target.position.copy(subject)
+  sunLight.position.copy(subject).addScaledVector(SUN, 25)
+
+  dunk = playing && sim.mode === 'wipeout' ? smoothstep(0.25, 0.5, sim.modeTime) * (1 - smoothstep(1.0, 1.7, sim.modeTime)) : 0
+  grade.uniforms.uDunk.value = dunk
+  grade.uniforms.uTime.value = time % 100
+  if (playing) {
+    sound?.update(sim)
+    updateHud()
+  }
+  composer.render()
 })
