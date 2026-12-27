@@ -44,6 +44,8 @@ Physics, camera and spray know the sea only through `OceanSampler` in `src/ocean
 depth and turbulence at any world position. `SurfPhysics` never draws, so it is tested headless.
 The wave's shape lives in two places, `OceanField.ts` and `wavesGLSL.ts`. Change both, then run `npm run check:ocean`.
 
+Motion is kept even by `src/core/pace.ts`: it smooths the frame times the browser reports, and lowers the resolution within a second when a machine cannot keep up.
+
 Picture quality drops by itself on slow machines. Add `?full` to the address to lock it at best, or `?low` for the lightest version.
 In the browser console, `game` is the running session and `stage` the scene.
 

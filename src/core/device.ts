@@ -14,4 +14,5 @@ export const quality = {
   trees: touch ? 5000 : 12000,
   locks: low ? 5 : touch ? 7 : 11,
   dpr: Math.min(devicePixelRatio, touch ? 1.5 : 2),
+  pixels: touch ? 1.1e6 : 2.6e6, // more than this costs a lot and shows very little
 }

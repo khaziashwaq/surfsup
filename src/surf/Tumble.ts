@@ -35,6 +35,13 @@ export class Tumble implements LooseBodies {
     )
   }
 
+  /** Runs a wipeout nobody sees, so the first real one does not stall while the engine compiles. */
+  rehearse(from: SurfPhysics) {
+    this.start(from)
+    for (let i = 0; i < 30; i++) this.step(1 / 60)
+    this.clear()
+  }
+
   start(from: SurfPhysics) {
     this.clear()
     this.time = 0
@@ -64,6 +71,8 @@ export class Tumble implements LooseBodies {
   step(dt: number) {
     this.time += dt
     const { sea, water } = this
+    // The falling lip drives everything down before it lets go.
+    const plunge = 1.2 * Math.exp(-((this.time / 0.9) ** 4))
     this.floats.forEach((f, which) => {
       const { body } = f
       body.resetForces(true)
@@ -74,7 +83,7 @@ export class Tumble implements LooseBodies {
       const w = body.angvel()
       const n = f.points.length
       // Held under at first, then he swims for the light.
-      const lift = which === 0 ? (this.time < 1.1 ? 0.75 : 1.3) : 1
+      const lift = which === 0 ? (this.time < 1.1 ? 0.5 : 1.3) : 1
       for (const p of f.points) {
         const r = rotate(p, q)
         const x = at.x + r.x
@@ -89,7 +98,7 @@ export class Tumble implements LooseBodies {
         const churn = sea.turbulence(x, z) * 3.4 * calm
         const t = this.time * 5
         const wx = water.x * calm + churn * Math.sin(z * 2.1 + t)
-        const wy = water.y * calm + churn * Math.sin(x * 1.9 - t * 1.3 + 2)
+        const wy = water.y * calm + churn * (Math.sin(x * 1.9 - t * 1.3 + 2) - plunge)
         const wz = water.z * calm + churn * 0.6 * Math.sin(y * 2.3 + t * 0.8 + 4)
         const k = (f.drag * wet) / n
         body.addForceAtPoint(

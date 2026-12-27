@@ -6,6 +6,8 @@ import type { BreakPoint, BreakSpec, OceanSampler, Swell } from './types.ts'
 export const SWELL_FADE: [number, number] = [25, 92]
 /** Metres of effective depth in the breaking zone. Decides how much water a wave carries with it. */
 const SHELF = 3.2
+/** How far out a wave first shows as a swell. */
+const SPAWN = 200
 
 export type Breaker = { id: number; z: number; peakX: number; size: number; out: number; age: number; fast: number }
 type Layer = { kx: number; kz: number; w: number; a: number; q: number }
@@ -31,6 +33,7 @@ export class OceanField implements OceanSampler {
   private ids = 0
   private p: Vec3 = { x: 0, y: 0, z: 0 }
   private rest = { x: 0, z: 0 }
+  private readonly cut = { A: 0, L: 1, lean: 0 }
 
   readonly spec: BreakSpec
   private random: () => number
@@ -46,7 +49,19 @@ export class OceanField implements OceanSampler {
   }
 
   size(b: Breaker) {
-    return b.size * lerp(0.65, 1, smoothstep(-80, this.spec.breakZ, b.z)) * (1 - smoothstep(...this.spec.fadeZ, b.z))
+    // Out of the deep as a low swell, then standing up as it feels the bottom.
+    return b.size * smoothstep(-SPAWN, -SPAWN + 70, b.z) * lerp(0.65, 1, smoothstep(-70, this.spec.breakZ, b.z)) * (1 - smoothstep(...this.spec.fadeZ, b.z))
+  }
+
+  /** The wave's cross-section at distance d along it. Kept in step with waveSurface() in wavesGLSL.ts. */
+  private section(b: Breaker, d: number) {
+    const { cut } = this
+    const S = this.size(b)
+    const shoulder = smoothstep(0, 30, d)
+    cut.A = S * (1 - 0.45 * shoulder) * (1 - 0.4 * smoothstep(-7, -13, d))
+    cut.L = (0.3 + S * lerp(0.56, 1.7, shoulder)) * lerp(2.1, 1, smoothstep(-38, 0, b.out))
+    cut.lean = smoothstep(-15, -9, d) * 0.22 * (1 - smoothstep(0.5, 9, d))
+    return cut
   }
 
   // ---- the surface ----
@@ -66,17 +81,14 @@ export class OceanField implements OceanSampler {
       y += l.a * Math.cos(ph) * deep
     }
     for (const b of this.breakers) {
-      const d = openFace(b, a)
-      const shoulder = smoothstep(0, 30, d)
-      const broken = smoothstep(-4, -10, d)
-      const A = this.size(b) * (1 - 0.45 * shoulder) * (1 - 0.4 * broken)
-      const L = lerp(1.35, 4.5, shoulder)
       const u = c - b.z
+      if (u < -60 || u > 60) continue
+      const { A, L, lean } = this.section(b, openFace(b, a))
       const s = 1 / Math.cosh(u / (u > 0 ? L : L * 1.8))
       const f = s * s
       const tr = (u - 2.4 * L) / L
       y += A * (f - 0.16 * Math.exp(-tr * tr))
-      z += A * smoothstep(-12, -7, d) * 0.22 * (1 - smoothstep(0.5, 9, d)) * f * f
+      z += A * lean * f * f
     }
     out.x = x
     out.y = y
@@ -136,9 +148,9 @@ export class OceanField implements OceanSampler {
       const d = openFace(b, a)
       const u = c - b.z
       if (u < -30 || u > 25) continue
-      const shoulder = smoothstep(0, 30, d)
-      const A = this.size(b) * (1 - 0.45 * shoulder) * (1 - 0.4 * smoothstep(-4, -10, d))
-      const L = lerp(1.35, 4.5, shoulder) * (u > 0 ? 1 : 1.8)
+      const cut = this.section(b, d)
+      const { A } = cut
+      const L = cut.L * (u > 0 ? 1 : 1.8)
       const s = 1 / Math.cosh(u / L)
       const eta = A * s * s
       // A wave passes through water, carrying it forward only a little; the surface rises ahead and falls behind.
@@ -156,7 +168,7 @@ export class OceanField implements OceanSampler {
   }
 
   private front(d: number, u: number) {
-    return smoothstep(-2.8, -6, d) * smoothstep(-5, -1.2, u) * (1 - smoothstep(1.4, 3.2, u))
+    return smoothstep(-5.5, -9, d) * smoothstep(-5, -1.2, u) * (1 - smoothstep(1.4, 3.2, u))
   }
 
   depth(x: number, z: number) {
@@ -189,13 +201,13 @@ export class OceanField implements OceanSampler {
       else {
         // The break starts gently, then runs in faster and slower sections.
         b.age += dt
-        const base = lerp(1.6, 4.1, smoothstep(0, 3.5, b.age)) + b.fast * smoothstep(3, 6, b.age)
+        const base = lerp(1.8, 4.6, smoothstep(0, 3.5, b.age)) + b.fast * smoothstep(3, 6, b.age)
         b.out += (base + Math.sin(b.age * 0.9) * 1.3 * smoothstep(3, 5, b.age)) * dt
       }
     }
     if (this.breakers.length && this.breakers[0].z >= fadeZ[1]) this.breakers = this.breakers.filter((b) => b.z < fadeZ[1])
     this.nextWave -= dt
-    if (this.nextWave <= 0) this.spawn(-125, nearX)
+    if (this.nextWave <= 0) this.spawn(-SPAWN, nearX)
   }
 
   spawn(z: number, nearX: number) {
@@ -219,6 +231,12 @@ export class OceanField implements OceanSampler {
   /** Makes sure a clean wave is on its way to someone who has just reached the line-up. */
   freshen(nearX: number) {
     this.breakers = this.breakers.filter((b) => b.z > this.spec.breakZ + 12 || b.z < -50)
-    if (!this.breakers.some((b) => b.z < 0)) this.spawn(-66, nearX)
+    if (this.breakers.some((b) => b.z < 0 && b.z > -110)) return
+    // A whole set, already rolling in.
+    const { setWaves, gap, lull, speed } = this.spec
+    this.breakers = this.breakers.filter((b) => b.z > 0)
+    this.inSet = 0
+    for (let i = 0; i < setWaves; i++) this.spawn(-72 - i * gap * speed, nearX)
+    this.nextWave = Math.max(gap, lull - (SPAWN - 72 - (setWaves - 1) * gap * speed) / speed)
   }
 }

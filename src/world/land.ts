@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import { noiseGLSL, sandHeight } from '../ocean/seabed'
+import { sandHeight } from '../ocean/seabed'
 import { shared } from './light'
+import { noiseMapGLSL, uNoise } from './noise'
 
 const hash = (x: number, y: number) => {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453
@@ -50,10 +51,11 @@ export function makeLand(scene: THREE.Object3D, nature: Nature, treeCount: numbe
   geo.computeVertexNormals()
   const mat = new THREE.MeshStandardMaterial({ roughness: 1 })
   mat.onBeforeCompile = (s) => {
+    s.uniforms.uNoise = uNoise
     s.uniforms.uSand = { value: nature.sand }
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position;')
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vW;\n${noiseGLSL}\nuniform sampler2D uSand; float wetness = 0.0; float veg = 0.0; vec2 tilt = vec2(0.0);`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vW;\n${noiseMapGLSL}\nuniform sampler2D uSand; float wetness = 0.0; float veg = 0.0; vec2 tilt = vec2(0.0);`)
       .replace('#include <color_fragment>', /* glsl */ `
         float d0 = length(vW - cameraPosition), near = 1.0 - smoothstep(6.0, 40.0, d0);
         // A scan of real trampled sand at two scales, so the repeat never shows.

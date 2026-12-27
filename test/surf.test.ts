@@ -47,8 +47,8 @@ test('good timing catches the wave and angling along it gives a long ride', () =
 test('paddling far too early or too late almost always misses the wave', () => {
   // A very late drop on a small wave can just about work, as it can in real life.
   const caught = (gap: number) => seeds.filter((s) => ride(s, gap, 0.7).surf.ride.time > 0).length
-  assert.ok(caught(30) <= 2, 'early')
-  assert.ok(caught(5) <= 2, 'late')
+  assert.ok(caught(40) <= 2, 'early')
+  assert.ok(caught(3) <= 2, 'late')
 })
 
 test('riding straight at the beach ends in a wipeout', () => {
@@ -79,7 +79,7 @@ test('white water drags him back, and a duck dive gets him under it', () => {
   const pushed = (dive: boolean) => {
     const { sea, surf } = setup(5)
     surf.z = 45
-    surf.x = sea.breakers.at(-1)!.peakX
+    surf.x = sea.breakers[0].peakX
     let far = 0
     for (let i = 0; i < 60 * 120; i++) {
       sea.step(DT, surf.x)

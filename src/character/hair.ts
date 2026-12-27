@@ -172,6 +172,9 @@ export class Hair {
       }),
     )
     this.mesh.castShadow = true
+    // A shadow this soft needs only some of the strands.
+    this.mesh.onBeforeShadow = () => void (geo.instanceCount = locks >> 2)
+    this.mesh.onAfterShadow = () => void (geo.instanceCount = locks)
     this.mesh.customDepthMaterial = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       uniforms: this.uniforms,

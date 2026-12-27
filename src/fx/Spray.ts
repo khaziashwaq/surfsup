@@ -1,8 +1,8 @@
 import * as THREE from 'three'
-import { noiseGLSL } from '../ocean/seabed'
 import { shared } from '../world/light'
+import { noiseMapGLSL } from '../world/noise'
 
-const COUNT = 2600
+const COUNT = 3600
 
 /** Water thrown up by the board: streaking droplets, with a little mist among them. */
 export class Spray {
@@ -31,17 +31,18 @@ export class Spray {
           void main() {
             vec4 c = viewMatrix * vec4(aPos, 1.0); vec2 v = (viewMatrix * vec4(aVel, 0.0)).xy;
             float speed = length(v), age = 1.0 - aLook.y; vec2 along = speed > 0.01 ? v / speed : vec2(1.0, 0.0);
-            float size = aLook.x * (1.0 + aLook.z * age * 3.0), stretch = mix(1.0 + speed * 0.75, 1.0, aLook.z);
+            // A drop right by the lens is a fleck, never a blob.
+            float size = min(aLook.x, mix(-c.z * 0.0028, 1.0, aLook.z)) * (1.0 + aLook.z * age * 3.0), stretch = mix(1.0 + speed * 0.4, 1.0, aLook.z);
             c.xy += along * position.x * size * stretch + vec2(-along.y, along.x) * position.y * size;
-            vQ = position.xy; vLook = aLook; vSeed = fract(float(gl_InstanceID) * 0.618) * 50.0;
+            vQ = position.xy; vLook = vec3(aLook.x, aLook.y * smoothstep(0.4, 1.4, -c.z), aLook.z); vSeed = fract(float(gl_InstanceID) * 0.618) * 50.0;
             gl_Position = aLook.y > 0.0 ? projectionMatrix * c : vec4(2.0, 2.0, 2.0, 1.0);
           }`,
         fragmentShader: /* glsl */ `
-          ${noiseGLSL}
+          ${noiseMapGLSL}
           uniform vec3 uSunCol; uniform vec3 uSkyCol; varying vec2 vQ; varying vec3 vLook; varying float vSeed;
           void main() {
             float r = length(vQ); if (r > 1.0) discard;
-            float drop = smoothstep(1.0, 0.35, r) * min(vLook.y * 2.5, 0.85);
+            float drop = smoothstep(1.0, 0.35, r) * min(vLook.y * 2.0, 0.7);
             float mist = smoothstep(0.3, 0.8, (1.0 - r) + fbm(vQ * 1.8 + vSeed) - 0.4) * vLook.y * vLook.y * 0.34 * (0.35 + 0.65 * smoothstep(0.35, 0.7, vnoise(vQ * 11.0 + vSeed)));
             gl_FragColor = vec4(uSunCol * 0.55 + uSkyCol * 1.0, mix(drop, mist, vLook.z));
           }`,
@@ -59,8 +60,8 @@ export class Spray {
     this.pos.set([x + r() * 0.12, y + Math.random() * 0.04, z + r() * 0.12], i * 3)
     const k = 0.55 + Math.random() * 0.75
     this.vel.set([vx * k + r(), vy * k + r() * 0.5, vz * k + r()], i * 3)
-    const mist = Math.random() < 0.05 ? 1 : 0
-    this.look.set([mist ? 0.03 + Math.random() * 0.06 : 0.004 + 0.010 * Math.random() ** 2, 1, mist], i * 3)
+    const mist = Math.random() < 0.1 ? 1 : 0
+    this.look.set([mist ? 0.03 + Math.random() * 0.06 : 0.003 + 0.008 * Math.random() ** 3, 1, mist], i * 3)
   }
 
   update(dt: number) {

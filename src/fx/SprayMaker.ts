@@ -30,7 +30,7 @@ export class SprayMaker {
     // The rail that is dug into the face peels up a sheet of water; hard turns throw a fan off the tail.
     const rail = fx > 0 ? 1 : -1
     const turn = Math.abs(surf.turn)
-    this.debt = Math.min(this.debt + dt * surf.speed * (22 + 80 * turn), 90)
+    this.debt = Math.min(this.debt + dt * surf.speed * (40 + 130 * turn), 140)
     for (; this.debt > 1; this.debt--) {
       const fan = Math.random() < turn * 1.2
       const along = fan ? -0.95 : 0.35 - Math.random() * 1.3

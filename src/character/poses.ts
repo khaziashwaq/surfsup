@@ -59,7 +59,7 @@ export const RIDE: Pose = {
 
 export const BARREL: Pose = {
   ...RIDE,
-  hips: [0.16, 0.5, -0.12], hipUp: [-0.6, 1, 0.25], chestUp: [-0.75, 0.9, 0.42], chestFront: [-0.8, -0.6, 0.8],
+  hips: [0.16, 0.43, -0.12], hipUp: [-0.6, 1, 0.25], chestUp: [-0.85, 0.8, 0.42], chestFront: [-0.8, -0.6, 0.8],
   handL: { ...RIDE.handL, pos: [-0.28, 0.72, 0.68] },
   handR: { ...RIDE.handR, pos: [-0.42, 0.78, -0.36], fingers: [-1, 0.2, -0.2] },
 }

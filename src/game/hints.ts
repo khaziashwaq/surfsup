@@ -31,7 +31,7 @@ export function hintFor(surf: SurfPhysics, rides: number): { hint: string; urgen
   }
   if (surf.z > 22) return say(`${press} ${key.turn} to turn round, then paddle back out`)
   if (mode === 'prone') return say(surf.arms <= 0.02 ? 'Your arms are tired…' : gap < 16 && learning ? 'Keep paddling. Feel it lift you' : '')
-  if (gap < 19 && gap > 8) return say(`Now! Hold ${key.paddle}`, learning)
+  if (gap < 24 && gap > 7) return say(`Now! Hold ${key.paddle}`, learning)
   if (gap < 60) return say(learning ? `Here it comes. Hold ${key.paddle} just before it reaches you` : '')
   return say(learning ? 'Wait for the next one' : '')
 }

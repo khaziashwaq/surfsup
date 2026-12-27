@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState, useEffect, use } from 'react'
 import * as THREE from 'three'
 import { useFrame, useLoader, useThree } from '@react-three/fiber'
-import { PerformanceMonitor, useGLTF } from '@react-three/drei'
+import { useGLTF } from '@react-three/drei'
 import { titleShot } from '../camera/titleShot'
 import { Surfer, type SurferData } from '../character/Surfer'
 import { full, low, quality } from '../core/device'
-import { clamp, damp, lerp, smoothstep } from '../core/math'
+import { damp, lerp, smoothstep } from '../core/math'
+import { Sharpness } from '../core/pace'
 import { useGame } from '../core/store'
 import { SprayMaker } from '../fx/SprayMaker'
 import { makeComposer } from '../fx/post'
@@ -109,7 +110,7 @@ function Sea({ session, photo, foam }: With & { photo: THREE.Texture; foam: THRE
   const { group, system: ocean } = useSystem((g) => {
     const sky = makeSky(gl, scene, photo, quality.sky)
     const ocean = new Ocean(g, session.sea, sky, foam, quality.ocean)
-    new Whitewater(g, ocean.waveUniform, ocean.timeUniform, quality.puffs)
+    new Whitewater(g, ocean.waves, quality.puffs)
     return ocean
   })
   const focus = useRef(0)
@@ -179,16 +180,18 @@ function Film({ session }: With) {
     composer.setPixelRatio(dpr)
     composer.setSize(size.width, size.height)
   }, [composer, dpr, size])
-  useFrame(() => {
+  const sharp = useState(() => new Sharpness())[0]
+  const best = Math.min(quality.dpr, Math.sqrt(quality.pixels / (size.width * size.height)))
+  useEffect(() => setDpr(best * sharp.scale), [best, setDpr, sharp])
+  useFrame((_, delta) => {
+    if (!low && !full && !document.hidden && sharp.frame(delta)) setDpr(best * sharp.scale)
     const { surf, playing } = session
     const t = surf.modeTime
     grade.uniforms.uDunk.value = playing && surf.mode === 'wipeout' ? smoothstep(0.25, 0.5, t) * (1 - smoothstep(1.0, 1.7, t)) : 0
     grade.uniforms.uTime.value = session.time % 100
     composer.render()
   }, Phase.draw)
-  return low || full ? null : (
-    <PerformanceMonitor onChange={({ factor }) => setDpr(quality.dpr * clamp(0.45 + factor * 0.55, 0.45, 1))} factor={1} bounds={() => [45, 57]} />
-  )
+  return null
 }
 
 /** Numbers for the corner overlay, a few times a second. */

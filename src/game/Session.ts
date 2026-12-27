@@ -1,6 +1,7 @@
 import { FollowCamera } from '../camera/FollowCamera'
 import { Input, type Press } from '../core/Input'
 import { clamp, damp, lerp } from '../core/math'
+import { Pace } from '../core/pace'
 import { setHud, useGame, useProgress, type Result } from '../core/store'
 import { Sound } from '../audio/Sound'
 import { OceanField } from '../ocean/OceanField'
@@ -31,7 +32,7 @@ export class Session {
 
   private sound: Sound | undefined
   private listeners = new Set<(e: SurfEvent) => void>()
-  private pending = 0
+  private pace = new Pace()
   private slow = 1
   private pop = false
   private spin = false
@@ -53,6 +54,7 @@ export class Session {
   async prepare() {
     const { Tumble } = await import('../surf/Tumble')
     this.tumble = this.surf.loose = await Tumble.load(this.sea)
+    this.tumble.rehearse(this.surf)
   }
 
   on(l: (e: SurfEvent) => void) {
@@ -93,24 +95,24 @@ export class Session {
     }
   }
 
-  /** Advances the sea, then the surfer on it, in fixed steps so a slow machine plays the same game. */
+  /** Advances the sea, then the surfer on it. Steps are short, and end exactly on the frame, so nothing judders. */
   advance(delta: number) {
     const { surf, sea, input } = this
-    this.real = clamp(delta, 1e-4, 0.1) // never zero: some things divide by it
+    this.real = clamp(this.pace.next(delta), 1e-4, 0.1) // never zero: some things divide by it
     this.time += this.real
     // Time stretches for a moment as the wave picks you up.
     const lifted = this.playing && surf.mode === 'prone' && surf.caught
     this.slow = lerp(this.slow, lifted ? 0.45 : 1, damp(lifted ? 10 : 6, this.real))
     this.dt = this.real * this.slow
 
-    this.pending += this.dt
-    while (this.pending >= STEP) {
-      this.pending -= STEP
-      sea.step(STEP, this.playing ? surf.x : 0)
+    const steps = Math.max(1, Math.round(this.dt / STEP))
+    const step = this.dt / steps
+    for (let i = 0; i < steps; i++) {
+      sea.step(step, this.playing ? surf.x : 0)
       if (!this.playing) continue
       const { pop, spin } = this
       this.pop = this.spin = false
-      surf.step(STEP, {
+      surf.step(step, {
         paddle: input.is('forward'), steer: Number(input.is('left')) - Number(input.is('right')),
         pop, spin, stall: input.is('back'),
       })

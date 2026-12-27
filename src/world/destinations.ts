@@ -20,7 +20,7 @@ export const TROPICAL: Destination = {
     { length: 23, height: 0.055, angle: -0.5, steepness: 1.3 },
     { length: 14, height: 0.03, angle: 0.75, steepness: 1.3 },
   ],
-  surf: { speed: 5.2, breakZ: -2, fadeZ: [82, 98], range: [-120, 120], size: [1.65, 2.25], setWaves: 3, gap: 11, lull: 20 },
+  surf: { speed: 6, breakZ: -2, fadeZ: [82, 98], range: [-120, 120], size: [2.5, 3.3], setWaves: 3, gap: 11, lull: 20 },
   lineup: { x: 0, z: 0 },
   bounds: { x: [-185, 185], z: [-170, 97] },
 }

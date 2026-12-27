@@ -20,7 +20,7 @@ export function App() {
   return (
     <>
       <Canvas
-        className="view" dpr={quality.dpr} shadows={{ type: PCFShadowMap }}
+        className="view" dpr={Math.min(quality.dpr, 1)} shadows={{ type: PCFShadowMap }}
         gl={{ antialias: false, powerPreference: 'high-performance' }} camera={{ fov: 50, near: 0.12, far: 4000 }}
       >
         <Catch onError={() => setFailed(true)}>

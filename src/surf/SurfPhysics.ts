@@ -31,6 +31,8 @@ export type Place = { lineup: { x: number; z: number }; bounds: { x: [number, nu
 const SPIN_TIME = 0.75
 const DIVE_TIME = 1.5
 const HELD_DOWN = 2.8 // seconds before he is back on the board
+/** Distances across a wave, compared with one two metres high. */
+const scale = (w: BreakPoint) => w.size / 2
 const noRide = (): Ride => ({ time: 0, distance: 0, topSpeed: 0, barrel: 0 })
 
 export class SurfPhysics {
@@ -240,8 +242,9 @@ export class SurfPhysics {
   }
 
   private meetWave(dt: number, input: SurfInput, w: BreakPoint) {
-    const { ahead: u, face: d } = w
-    const hit = d < -2.5 && u > -1 && u < 1.8
+    const { face: d } = w
+    const u = w.ahead / scale(w) // a big wave is wide as well as tall
+    const hit = d < -2.5 && u > -1 && u < 2
     if (this.mode === 'sit') {
       if (hit) this.wipeout('Caught inside. The wave broke right on you.')
       return
@@ -260,16 +263,16 @@ export class SurfPhysics {
     if (this.facing < 0.3) return
 
     const onFace = u > -0.3 && u < 6 && this.slope > 0.2
-    this.catchTimer = onFace && this.vz > w.speed * 0.8 ? this.catchTimer + dt : 0
+    this.catchTimer = onFace && this.vz > w.speed * 0.75 ? this.catchTimer + dt : 0
     if (this.catchTimer > 0.12) this.caught = true
     if (this.caught && (u > 7 || u < -1.5)) this.caught = false
 
     // Lying down on a face this steep for long buries the nose.
     this.steepTimer = this.slope > 0.6 ? this.steepTimer + dt : 0
-    if (this.steepTimer > 0.45) {
+    if (this.steepTimer > 0.55) {
       return this.wipeout(this.caught ? 'Nosedive! Pop up as soon as it lifts you.' : 'Nosedive! You were too slow. Start paddling sooner.')
     }
-    if (input.pop && u < 14) {
+    if (input.pop && w.ahead < 16) {
       if (!this.caught) return this.wipeout('Too early. Wait until the wave is carrying you.')
       this.ride = noRide()
       this.setMode('stand')
@@ -300,13 +303,18 @@ export class SurfPhysics {
     ride.topSpeed = Math.max(ride.topSpeed, this.speed)
     if (!w || w.size < 1.2) return this.endRide('You rode it all the way in!', true)
 
-    const { ahead: u, face: d } = w
-    this.inBarrel = d < -0.4 && u < 2.7 && u > 0
-    if (this.inBarrel) ride.barrel += dt
-    if (d < -4 && u < 3.2) return this.wipeout('The wave caught up with you. Stay ahead of the foam.')
+    const { face: d } = w
+    const u = w.ahead / scale(w)
+    this.inBarrel = d < -0.6 && u < 2.6 && u > 0.6
+    if (this.inBarrel) {
+      ride.barrel += dt
+      // Inside, the wall curls over and shoulders him down and out from under the roof.
+      this.vz += Math.max(0, 1.7 - u) * 4 * dt
+    }
+    if (d < -6.5 && u < 3.2) return this.wipeout('The wave caught up with you. Stay ahead of the foam.')
     if (u < -0.9) return this.endRide('Kicked out over the back.')
-    this.steepTimer = this.slope > 1.2 ? this.steepTimer + dt : 0
-    if (this.steepTimer > 0.8) return this.wipeout('Nosedive! Angle along the wave, not straight down.')
+    this.steepTimer = this.slope > 1.3 ? this.steepTimer + dt : 0
+    if (this.steepTimer > 1) return this.wipeout('Nosedive! Angle along the wave, not straight down.')
     this.slowTimer = this.speed < 2.6 ? this.slowTimer + dt : 0
     if (this.slowTimer > 0.9) this.endRide('You ran out of wave. Stay close to the steep part.')
   }

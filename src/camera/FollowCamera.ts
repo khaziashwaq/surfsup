@@ -22,20 +22,23 @@ export class FollowCamera {
   private idle = 9
   private barrel = 0
   private shake = 0
+  private y = 0 // his height, without the bumps
+  private lift = 0 // held above the water
   private roll = 0
   private shot: Shot = { offset: new THREE.Vector3(), look: new THREE.Vector3(), rate: 3, fov: 52 }
 
   /** Straight to the opening shot, with no swing. */
   cut(surf: SurfPhysics) {
-    this.yaw = this.pitch = 0
-    const s = this.frame(surf, 0)
+    this.yaw = this.pitch = this.lift = 0
+    this.y = surf.y
+    const s = this.frame(surf, 0, 0)
     this.angle = Math.atan2(s.offset.x, s.offset.z)
     this.reach = Math.hypot(s.offset.x, s.offset.z)
     this.rise = s.offset.y
     this.look.copy(s.look)
   }
 
-  private frame(surf: SurfPhysics, time: number): Shot {
+  private frame(surf: SurfPhysics, time: number, portrait: number): Shot {
     const { shot, side } = this
     const { mode, wave } = surf
     const fx = Math.sin(surf.heading)
@@ -46,11 +49,11 @@ export class FollowCamera {
       shot.rate = 3.6
       shot.fov = 56 + 16 * smoothstep(4, 9, surf.speed)
       if (this.barrel > 0.25) {
-        // In tight and low from the channel, looking in under the curtain.
-        shot.offset.set(side * 1.7, 0.45, 3.0)
-        shot.look.set(-side * 0.7, 0.8, -0.4)
-        shot.rate = 2.6
-        shot.fov = 66
+        // Just ahead of him, looking back into the tube with the curtain falling past.
+        shot.offset.set(side * 3.6, 0.35, 0.6)
+        shot.look.set(-side * 1.4, 0.7, 0.15)
+        shot.rate = 5
+        shot.fov = 68
       } else if (this.view === 'channel') {
         // Side on, like a photographer in the water: foam chasing on one side, open face on the other.
         shot.offset.set(side * 1.9, 0.9, 4.2)
@@ -59,8 +62,10 @@ export class FollowCamera {
         // Behind him and on the beach side of the wave, looking down the line to where he is going.
         const line = side * 1.18
         const a = line + 0.45 * angleTo(line, Math.atan2(surf.vx, surf.vz)) + surf.turn * 0.12
-        const ahead = 3 + 0.35 * surf.speed
-        shot.offset.set(-Math.sin(a) * 4.1, 1.25, -Math.cos(a) * 1.6 + 2.5)
+        // With the lip close behind him, move out to the side so it does not fall across the lens.
+        const near = 1 - smoothstep(0, 6.5, wave?.face ?? 99)
+        shot.offset.set(-Math.sin(a) * lerp(4.1, 1.9, near), 1.25, -Math.cos(a) * 1.6 + lerp(2.5, 4.6, near))
+        const ahead = lerp(3 + 0.35 * surf.speed, 2, near) * (1 - portrait * 0.75)
         shot.look.set(Math.sin(a) * ahead, 0.55, Math.cos(a) * ahead * 0.5 - 0.7)
       }
     } else if (mode === 'done') {
@@ -103,31 +108,34 @@ export class FollowCamera {
       this.pitch *= 1 - damp(2, dt)
     }
 
-    const s = this.frame(surf, time)
+    const portrait = clamp(1.2 - camera.aspect, 0, 0.7)
+    const s = this.frame(surf, time, portrait)
     const k = damp(s.rate, dt)
     this.angle += angleTo(this.angle, Math.atan2(s.offset.x, s.offset.z)) * k
     this.reach = lerp(this.reach, Math.hypot(s.offset.x, s.offset.z), k)
     this.rise = lerp(this.rise, s.offset.y, k)
     this.look.lerp(s.look, k)
 
-    const portrait = clamp(1.2 - camera.aspect, 0, 0.7)
     const a = this.angle + this.yaw
     const reach = this.reach * this.zoom * Math.cos(this.pitch * 0.8) * (1 + portrait * 0.25)
     const p = camera.position
-    p.set(surf.x + Math.sin(a) * reach, surf.y + 0.95 * surf.dive + this.rise * this.zoom + Math.sin(this.pitch) * this.reach * this.zoom, surf.z + Math.cos(a) * reach)
+    this.y = lerp(this.y, surf.y + 0.95 * surf.dive, damp(mode === 'wipeout' ? 4 : 9, dt))
+    p.set(surf.x + Math.sin(a) * reach, this.y + this.rise * this.zoom + Math.sin(this.pitch) * this.reach * this.zoom, surf.z + Math.cos(a) * reach)
     // Never under water: that would need a different sea.
-    const floor = Math.max(surf.sea.height(p.x, p.z), surf.sea.height(p.x + 0.5, p.z), surf.sea.height(p.x, p.z - 0.6)) + 0.5
-    if (p.y < floor) p.y = floor
+    const floor = Math.max(surf.sea.height(p.x, p.z), surf.sea.height(p.x + 0.5, p.z), surf.sea.height(p.x, p.z - 0.6)) + (this.barrel > 0.25 ? 0.22 : 0.5)
+    const need = Math.max(0, floor - p.y)
+    this.lift = lerp(this.lift, need, damp(need > this.lift ? 10 : 2.5, dt))
+    p.y += Math.max(this.lift, need - 0.3)
 
-    const rumble = mode === 'stand' ? 0.012 * smoothstep(5, 9, surf.speed) + 0.03 * (1 - smoothstep(-1, 5, wave?.face ?? 99)) : 0
-    this.shake = lerp(this.shake, mode === 'wipeout' ? 0.2 * Math.exp(-surf.modeTime * 2.5) : rumble, damp(10, dt))
-    p.x += Math.sin(time * 37) * this.shake
-    p.y += Math.sin(time * 43 + 1) * this.shake
+    const rumble = mode === 'stand' ? 0.004 * smoothstep(5, 10, surf.speed) + 0.012 * (1 - smoothstep(-1, 5, wave?.face ?? 99)) : 0
+    this.shake = lerp(this.shake, mode === 'wipeout' ? 0.12 * Math.exp(-surf.modeTime * 2.5) : rumble, damp(10, dt))
+    p.x += (Math.sin(time * 17) + Math.sin(time * 29 + 2)) * 0.6 * this.shake
+    p.y += (Math.sin(time * 21 + 1) + Math.sin(time * 33)) * 0.6 * this.shake
 
     // Looked away with the mouse, he stays in the middle of the picture.
     const away = Math.min(1, (Math.abs(this.yaw) + Math.abs(this.pitch)) / 0.7)
     camera.lookAt(
-      surf.x + lerp(this.look.x, 0, away), surf.y + 0.95 * surf.dive + lerp(this.look.y, 0.7, away), surf.z + lerp(this.look.z, 0, away),
+      surf.x + lerp(this.look.x, 0, away), this.y + lerp(this.look.y, 0.7, away), surf.z + lerp(this.look.z, 0, away),
     )
     // Lean into turns, more when following than when watching.
     this.roll = lerp(this.roll, mode === 'stand' ? surf.turn * (this.view === 'follow' && this.barrel < 0.25 ? 0.13 : 0.06) : 0, damp(5, dt))

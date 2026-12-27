@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { SWELL_FADE, type OceanField } from './OceanField'
 
-export const MAX_WAVES = 5
+export const MAX_WAVES = 6
 export const MAX_SWELLS = 6
 
 /** Everything a shader needs to know about where the breaking waves are. */
@@ -35,28 +35,35 @@ export const surfaceGLSL = /* glsl */ `
     for (int i = 0; i < ${MAX_WAVES}; i++) {
       vec4 w = uWaves[i];
       if (w.w <= 0.0) continue;
-      float d = openFace(w, g.x), shoulder = smoothstep(0.0, 30.0, d), broken = 1.0 - smoothstep(-10.0, -4.0, d);
-      float A = w.w * (1.0 - 0.45 * shoulder) * (1.0 - 0.4 * broken), L = mix(1.35, 4.5, shoulder);
+      float d = openFace(w, g.x), shoulder = smoothstep(0.0, 30.0, d), broken = 1.0 - smoothstep(-13.0, -7.0, d);
+      float A = w.w * (1.0 - 0.45 * shoulder) * (1.0 - 0.4 * broken);
+      float L = (0.3 + w.w * mix(0.56, 1.7, shoulder)) * mix(2.1, 1.0, smoothstep(-38.0, 0.0, w.z));
       float u = g.y - w.x, f = sech2(u / (u > 0.0 ? L : L * 1.8)), tr = (u - 2.4 * L) / L;
       p.y += A * (f - 0.16 * exp(-tr * tr));
-      float keep = smoothstep(-12.0, -7.0, d);
+      float keep = smoothstep(-15.0, -9.0, d);
       p.z += A * keep * 0.22 * (1.0 - smoothstep(0.5, 9.0, d)) * f * f;
 
 #ifndef SIM_ONLY
       // The lip: the top of the wave throws forward, and falls like a projectile.
-      float ragged = (vnoise(vec2(g.x * 1.1, uTime * 0.7)) - 0.5) * 1.3 + (vnoise(vec2(g.x * 4.0, uTime * 1.5)) - 0.5) * 0.4;
-      float fly = 1.0 - smoothstep(-5.4, 1.0, d + ragged), lip = smoothstep(0.60, 1.0, f);
-      p.z += A * keep * 1.35 * pow(fly, 0.6) * lip;
-      p.y -= A * keep * 0.94 * fly * fly * lip * lip;
-      lipOut = max(lipOut, lip * keep * smoothstep(0.02, 0.5, fly));
+      float ragged = (vnoise(vec2(g.x * 1.1, uTime * 0.7)) - 0.5) * 1.0 + (vnoise(vec2(g.x * 2.6, uTime * 1.5)) - 0.5) * 0.25;
+      float fly = 1.0 - smoothstep(-3.6, 2.2, d + ragged), lip = smoothstep(0.55, 1.0, f);
+      // Every point of the sheet left the crest at some moment and has been falling since: a parabola.
+      // Having landed, it is swallowed by the foam it made.
+      float t = fly * lip, whole = smoothstep(-10.0, -5.0, d + ragged * 1.5);
+      p.z += A * whole * 1.8 * t;
+      p.y += A * whole * (0.9 * t - 1.82 * t * t);
+      lipOut = max(lipOut, lip * whole * smoothstep(0.02, 0.5, fly));
 
       // White water: a tumbling front, not a smooth hump.
-      float white = 1.0 - smoothstep(-8.5, -3.5, d);
+      float white = 1.0 - smoothstep(-9.5, -5.0, d);
       float roll = white * smoothstep(0.08, 0.6, f) * w.w;
       if (roll > 0.001) {
         vec2 q = vec2(g.x, u - uTime * 1.3);
-        float b = vnoise(q * 0.9) * 0.55 + vnoise(q * 2.3 + 5.0) * 0.3 + vnoise(q * 5.3 + 9.0) * 0.15;
-        p.y += roll * (b - 0.38) * 0.45; p.z += roll * (b - 0.4) * 0.75;
+        // Lumps smaller than the grid would show as spikes far away.
+        vec3 seen = 1.0 - smoothstep(vec3(60.0, 25.0, 10.0), vec3(130.0, 60.0, 28.0), vec3(away));
+        // Folded noise makes round heads with creases between them, like billowing cloud.
+        float b = 0.34 + (abs(vnoise(q * 0.8) * 2.0 - 1.0) - 0.34) * 0.6 * seen.x + (abs(vnoise(q * 1.9 + 5.0) * 2.0 - 1.0) - 0.34) * 0.3 * seen.y + (abs(vnoise(q * 4.1 + 9.0) * 2.0 - 1.0) - 0.34) * 0.1 * seen.z;
+        p.y += roll * (b - 0.36) * 0.2; p.z += roll * (b - 0.2) * 0.42;
       }
 #endif
       rise = max(rise, f * A / 2.0 * (1.0 - broken));

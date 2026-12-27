@@ -10,7 +10,8 @@
   const N = 128
   const field = new OceanField(TROPICAL.swells, TROPICAL.surf)
   field.freshen(0)
-  for (let i = 0; i < 40 * 60; i++) field.step(1 / 60, 0)
+  // Until a wave is well broken in the middle of the patch.
+  while (!field.breakers.some((b) => b.z > 12 && b.z < 20)) field.step(1 / 60, 0)
   const uniforms = waveUniforms(field)
   syncWaves(uniforms, field)
   const renderer = new THREE.WebGLRenderer()
