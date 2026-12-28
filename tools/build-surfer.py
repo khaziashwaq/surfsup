@@ -135,7 +135,7 @@ for _ in range(5):
     bend = bend * 0.4 + 0.6 * m / np.maximum(cnt, 1)
 cy = V[body[:, :, 0], 1]
 cx = np.abs(V[body[:, :, 0], 0])
-hidden = ((cy < WAIST - 0.012) & (cy > max(HEM + 0.06, head['mixamorig:LeftUpLeg'][1] - 0.09)) & (cx < arm_x)).all(1)  # thighs stay whole: you can see up a trouser leg when he is thrown about
+hidden = ((cy < WAIST - 0.012) & (cy > max(HEM + 0.06, head['mixamorig:LeftUpLeg'][1] - 0.17)) & (cx < arm_x)).all(1)  # thighs stay whole: you can see up a trouser leg when he is thrown about
 # The head has a map of its own, laid out like the scan with most of the room given to the face.
 nb = {}
 for f in faces['body']:
@@ -164,7 +164,8 @@ if SUIT:  # skin only where the suit ends
     for k in ('LeftHand', 'RightHand'): inside &= np.linalg.norm(V - head['mixamorig:' + k], axis=1) > 0.085
     inside &= np.abs(V[:, 0]) < np.abs(head['mixamorig:LeftHand'][0]) + 0.01
     hidden = inside[body[:, :, 0]].all(1)
-bodymesh = split(V, bn, body[~hidden & ~on_head], bend=bend)
+tuck = np.clip((V[:, 1] - HEM - 0.02) / 0.06, 0, 1) * (V[:, 1] < WAIST - 0.03) * (np.abs(V[:, 0]) < arm_x) * (0 if SUIT else 0.010)  # drawn in where cloth covers it
+bodymesh = split(V - bn * tuck[:, None], bn, body[~hidden & ~on_head], bend=bend)
 headmesh = split(V, bn, body[on_head], HEAD_UV, bend)
 teeth = triangles(faces['helper-upper-teeth'] + faces['helper-lower-teeth'])
 teethmesh = split(V, smooth_normals(V, teeth[:, :, 0]), teeth)
