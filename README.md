@@ -19,8 +19,8 @@ https://vercel.com/new and keep the detected Vite settings.
 | A D | steer |
 | S | turn to face the other way; while riding, slow down so the wave catches up |
 | Space | pop up when the wave lifts you; dive under a wave when paddling out |
-| Mouse | look around (click to capture), wheel to zoom |
-| C, E, R, M | camera, shaka, back to the line-up, sound |
+| Mouse | look around (click to capture), also over his shoulder at the barrel; wheel to zoom |
+| C, E, R, M | view while riding (his eyes, following, from the channel), shaka, back to the line-up, sound |
 | ` | frame rate, draw calls and memory |
 
 Arrow keys work too, and phones get buttons.
@@ -31,10 +31,10 @@ React and React Three Fiber host the game, and Zustand carries what the interfac
 
 | Folder | What it does |
 |---|---|
-| `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU |
+| `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU; `lip` knows where the thrown lip is, for keeping his eyes out of it |
 | `src/surf` | `SurfPhysics` moves the board. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
 | `src/character` | The surfer: `Moves` decides what he is trying to do and `Rider` lets his body try; then rig, poses, hair, board, leash |
-| `src/camera` | Follow camera, mouse look, title shot |
+| `src/camera` | `Eyes` is the view through his eyes, from the moment a wave has him until the ride ends; `FollowCamera` is every other shot, mouse look, title shot |
 | `src/world` | Sky, sun, land, and `destinations.ts`, which describes each surf spot |
 | `src/fx`, `src/audio`, `src/ui` | Spray and film look, sound, interface |
 | `src/game` | `Session` steps the systems in order; `Scene` connects them to React |

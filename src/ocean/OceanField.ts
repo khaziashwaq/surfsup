@@ -54,7 +54,7 @@ export class OceanField implements OceanSampler {
   }
 
   /** The wave's cross-section at distance d along it. Kept in step with waveSurface() in wavesGLSL.ts. */
-  private section(b: Breaker, d: number) {
+  section(b: Breaker, d: number) {
     const { cut } = this
     const S = this.size(b)
     const shoulder = smoothstep(0, 30, d)
@@ -67,7 +67,7 @@ export class OceanField implements OceanSampler {
   // ---- the surface ----
 
   /** Where the patch of water resting at (a, c) is now. */
-  private surface(a: number, c: number, out: Vec3) {
+  surface(a: number, c: number, out: Vec3) {
     let x = a
     let y = 0
     let z = c

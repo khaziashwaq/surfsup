@@ -86,11 +86,14 @@ function Camera({ session, works }: With & { works: Works }) {
   useFrame(({ camera }) => {
     const mouse = session.input.takeLook()
     const lens = camera as THREE.PerspectiveCamera
-    if (session.playing) session.follow.update(lens, session.real, session.time, session.surf, mouse)
+    if (session.playing) session.follow.update(lens, session.real, session.time, session.sea, session.surf, session.rider, mouse)
     else titleShot(lens, session.time, BEACH)
     lens.updateMatrixWorld()
     const { surf, rider } = session
-    works.water?.watch((x, z) => session.sea.height(x, z), surf.mode === 'wipeout' ? rider.hips.at.y + 0.1 : surf.y + 0.45)
+    const { eyes } = session.follow
+    // Riding, he is only in the water while the lip goes over him: then it is all around.
+    const level = lens.position.y + (eyes.wet ? 0.6 : -9)
+    works.water?.watch((x, z) => (session.playing && eyes.on ? level : session.sea.height(x, z)), surf.mode === 'wipeout' ? rider.hips.at.y + 0.1 : surf.y + 0.45)
   }, Phase.camera)
   return null
 }
@@ -166,8 +169,10 @@ function Land({ session, ...files }: With & NatureFiles) {
 function SurferActor({ session, figure, data, skin, suit }: With & { figure: THREE.Group; data: SurferData; skin: SkinMaps; suit: THREE.Texture | null }) {
   const { group, system: surfer } = useSystem((g) => new Surfer(g, figure, data, skin, PERSON, suit, quality.locks))
   const eye = useMemo(() => new THREE.Vector3(), [])
+  const ahead = useMemo(() => new THREE.Vector3(), [])
   useEffect(() => {
     session.embody(bodyFor(surfer.rest))
+    session.follow.eyes.brow.set(0, surfer.brow.up, -surfer.brow.out - 0.02)
     const quiet = session.input.onPress((p) => p === 'shaka' && surfer.throwShaka(session.time))
     const deaf = session.on((e) => e.type === 'rideEnd' && surfer.throwShaka(session.time + 0.35, 4))
     return () => (quiet(), deaf())
@@ -175,6 +180,12 @@ function SurferActor({ session, figure, data, skin, suit }: With & { figure: THR
   useFrame(({ camera, scene }) => {
     surfer.environment = scene.environment
     eye.copy(camera.position)
+    // Nobody sees the inside of his own head; and a shaka goes to whoever is in front of him.
+    const { eyes } = session.follow
+    const inside = session.playing && eyes.on
+    surfer.faceless = inside
+    surfer.duck.copy(eyes.dodge).multiplyScalar(inside ? 1 : 0)
+    if (inside) camera.getWorldDirection(ahead), eye.addScaledVector(ahead, 3)
     if (!session.playing) return surfer.stand(session.real, session.time, BEACH, Math.PI + 0.12, eye)
     const had = surfer.strokes
     surfer.update(session.dt, session.surf, session.rider, session.time, eye)
@@ -221,11 +232,13 @@ function Film({ session, works }: With & { works: Works }) {
     if (submerged.value) drip.current = 1
     else drip.current = Math.max(0, drip.current - session.real / 1.7)
     grade.uniforms.uDrip.value = submerged.value ? 0 : drip.current
-    motion?.follow(session.playing ? session.surf : BEACH, session.real)
+    const inside = session.playing && session.follow.eyes.on
+    motion?.follow(session.playing ? session.surf : BEACH, session.real, inside ? 0.8 : 0)
     grade.uniforms.uTime.value = session.time % 100
     const { uFocus, uLens } = grade.uniforms
     uLens.value.set(camera.near, camera.far, camera.aspect)
-    uFocus.value = camera.position.distanceTo(session.playing ? eye.set(session.surf.x, session.surf.y + 1, session.surf.z) : BEACH)
+    // An eye finds everything sharp.
+    uFocus.value = inside ? camera.far : camera.position.distanceTo(session.playing ? eye.set(session.surf.x, session.surf.y + 1, session.surf.z) : BEACH)
     composer.render()
   }, Phase.draw)
   return null

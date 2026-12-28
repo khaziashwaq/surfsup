@@ -58,12 +58,12 @@ export class MotionBlur extends Pass {
   }
 
   /** Once a frame, before drawing. */
-  follow(rider: { x: number; y: number; z: number }, dt: number) {
+  follow(rider: { x: number; y: number; z: number }, dt: number, up = 0) {
     const u = this.material.uniforms
     const jump = this.old.distanceTo(rider as THREE.Vector3) > 3
     ;(u.uMoved.value as THREE.Vector3).copy(rider as THREE.Vector3).sub(this.old)
     this.old.copy(rider as THREE.Vector3)
-    ;(u.uRider.value as THREE.Vector3).copy(this.old)
+    ;(u.uRider.value as THREE.Vector3).copy(this.old).y += up // the middle of what stays sharp
     // Open for a ninetieth of a second however fast the game runs, so it looks the same everywhere.
     u.uOpen.value = this.fresh || jump ? 0 : Math.min(1, 1 / 90 / Math.max(dt, 0.001))
     this.fresh = false

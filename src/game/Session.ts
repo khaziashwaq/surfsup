@@ -1,4 +1,4 @@
-import { FollowCamera } from '../camera/FollowCamera'
+import { FollowCamera, VIEWS } from '../camera/FollowCamera'
 import { Input, type Press } from '../core/Input'
 import { clamp, damp, lerp } from '../core/math'
 import { Pace } from '../core/pace'
@@ -92,7 +92,7 @@ export class Session {
     }
     if (p === 'pop') this.pop = true
     else if (p === 'spin') this.spin = true
-    else if (p === 'camera') this.follow.view = this.follow.view === 'follow' ? 'channel' : 'follow'
+    else if (p === 'camera') this.follow.view = VIEWS[(VIEWS.indexOf(this.follow.view) + 1) % VIEWS.length]
     else if (p === 'lineup') this.toLineup()
     else if (p === 'mute' && this.sound) {
       this.sound.muted = !this.sound.muted

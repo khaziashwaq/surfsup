@@ -40,6 +40,8 @@ export class Surfer {
   private skin: Skin
   private moves: Moves
   private shorts: THREE.MeshStandardMaterial
+  private teeth: THREE.Material
+  private flesh?: { geometry: THREE.BufferGeometry; below: number }
   private leash = new Leash()
   private wasLoose = false
   private posed = false
@@ -51,6 +53,8 @@ export class Surfer {
   private sunk = 0
   private wet = 0.35
   private headWorld = new THREE.Matrix4()
+  /** From the joint his head turns on: how far up his eyes are, and how far forward. */
+  readonly brow: { up: number; out: number }
 
   /** Sky light, for the parts that need it dimmed. */
   environment: THREE.Texture | null = null
@@ -58,7 +62,7 @@ export class Surfer {
   constructor(parent: THREE.Object3D, figure: THREE.Group, meta: SurferData, maps: SkinMaps, person: Person, suit: THREE.Texture | null, locks = 10) {
     this.skin = new Skin(maps)
     const shorts = this.shorts = suit ? neoprene(suit) : new THREE.MeshStandardMaterial({ map: print(person.shorts.style, person.shorts.colours), normalMap: weave(), normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.82, side: THREE.DoubleSide })
-    const teeth = new THREE.MeshBasicMaterial({ color: '#80786a' }) // lit by nothing in there; a flat warm ivory reads best
+    const teeth = this.teeth = new THREE.MeshBasicMaterial({ color: '#80786a' }) // lit by nothing in there; a flat warm ivory reads best
     const lashes = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.9, specularIntensity: 0.15, side: THREE.DoubleSide, envMapIntensity: 0.5 })
     figure.traverse((o) => {
       if ((o as THREE.Bone).isBone) this.bones[o.name] = o
@@ -70,6 +74,7 @@ export class Surfer {
       if (m.name === 'shorts' && !suit) drawcord(m, this.bones)
       m.frustumCulled = false
       if (m.morphTargetInfluences) this.morphs.push(m)
+      if (m.name === 'body') this.flesh = headLast(m)
     })
     this.shaded.push(lashes)
     this.rig = new Rig(figure)
@@ -98,6 +103,7 @@ export class Surfer {
       this.head.add(eye)
     }
 
+    this.brow = { up: meta.eyes[0][1] - headRest.y, out: meta.eyes[0][2] - headRest.z }
     this.hair = new Hair(meta.roots, meta.rootNormals, headRest, meta.eyes[0][1], meta.skull, shared, person.hair, locks)
     const ball = (bone: string, x: number, y: number, z: number, r: number) =>
       this.balls.push({ bone, at: new THREE.Vector3(x, y, z), ball: { c: new THREE.Vector3(), r } })
@@ -216,7 +222,7 @@ export class Surfer {
     this.smile = lerp(this.smile, tumbling ? 0 : smile, damp(6, dt))
     const slack = [0.25, 0.22, 0.28, 0.34, 0.38]
     this.rig.drive(
-      new THREE.Vector3().copy(rider.hips.at as THREE.Vector3).applyMatrix4(local),
+      new THREE.Vector3().copy(rider.hips.at as THREE.Vector3).add(this.duck).applyMatrix4(local),
       (b) => new THREE.Quaternion().copy(rider.where(b).rot as THREE.Quaternion).premultiply(turn),
       tumbling ? { Left: slack, Right: slack } : { Left: handL.curl, Right: handR.curl }, rider.holding,
     )
@@ -225,6 +231,8 @@ export class Surfer {
     this.leash.update(root, this.board, this.bones.RightFoot, time, tumbling, this.sunk)
   }
   private smile = 0
+  /** Moves his body, not his board. For keeping it under his eyes when he is seen from the inside. */
+  readonly duck = new THREE.Vector3()
 
   private finish(dt: number, time: number, velocity: THREE.Vector3, speed: number, air = BREEZE) {
     const env = this.environment
@@ -251,12 +259,35 @@ export class Surfer {
     this.hair.update(dt, this.headWorld, this.balls.map((x) => x.ball), wind, time)
   }
 
+  /** Leaves his head out of the picture, for looking out of it. It still throws its shadow. */
+  set faceless(hide: boolean) {
+    this.flesh?.geometry.setDrawRange(0, hide ? this.flesh.below : Infinity)
+    for (const m of [this.skin.head, this.teeth, this.hair.mesh.material as THREE.Material, ...this.shaded]) m.colorWrite = m.depthWrite = !hide
+  }
+
   /** Where his face is, for the camera. */
   face(out: THREE.Vector3) {
     return out.setFromMatrixPosition(this.headWorld)
   }
 }
 
+
+/** The body's mesh includes the insides of the mouth and eyes. Sorts them to the end, so they can be left undrawn. */
+function headLast({ geometry, skeleton }: THREE.SkinnedMesh) {
+  const { skinIndex, skinWeight } = geometry.attributes
+  const index = geometry.index!
+  const head = skeleton.bones.findIndex((b) => b.name === 'Head')
+  const onHead = (v: number) => [0, 1, 2, 3].reduce((sum, k) => sum + (skinIndex.getComponent(v, k) === head ? skinWeight.getComponent(v, k) : 0), 0) > 0.5
+  const rest: number[] = []
+  const last: number[] = []
+  for (let i = 0; i < index.count; i += 3) {
+    const t = [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
+    ;(t.every(onHead) ? last : rest).push(...t)
+  }
+  index.array.set([...rest, ...last])
+  index.needsUpdate = true
+  return { geometry, below: rest.length }
+}
 
 /** Close-woven cloth with a little slubbing, as a repeating surface tilt. */
 function weave() {

@@ -44,7 +44,7 @@ export const surfaceGLSL = /* glsl */ `
       p.z += A * keep * 0.22 * (1.0 - smoothstep(0.5, 9.0, d)) * f * f;
 
 #ifndef SIM_ONLY
-      // The lip: the top of the wave throws forward, and falls like a projectile.
+      // The lip: the top of the wave throws forward, and falls like a projectile. Slice in lip.ts repeats this.
       float ragged = (vnoise(vec2(g.x * 1.1, uTime * 0.7)) - 0.5) * 1.0 + (vnoise(vec2(g.x * 2.6, uTime * 1.5)) - 0.5) * 0.25;
       float fly = 1.0 - smoothstep(-3.6, 2.2, d + ragged), lip = smoothstep(0.55, 1.0, f);
       // Every point of the sheet left the crest at some moment and has been falling since: a parabola.

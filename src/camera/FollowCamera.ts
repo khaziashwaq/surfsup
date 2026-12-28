@@ -1,8 +1,13 @@
 import * as THREE from 'three'
 import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math'
+import type { OceanField } from '../ocean/OceanField'
+import type { Rider } from '../surf/Rider'
 import type { SurfPhysics } from '../surf/SurfPhysics'
+import { Eyes } from './Eyes'
 
-export type View = 'follow' | 'channel'
+/** While riding: through his eyes, from behind, or from the water beside him. */
+export const VIEWS = ['eyes', 'follow', 'channel'] as const
+export type View = (typeof VIEWS)[number]
 type Shot = { offset: THREE.Vector3; look: THREE.Vector3; rate: number; fov: number }
 
 /**
@@ -10,14 +15,15 @@ type Shot = { offset: THREE.Vector3; look: THREE.Vector3; rate: number; fov: num
  * the next rather than cutting or passing through him, and the mouse can pull it away at any time.
  */
 export class FollowCamera {
-  view: View = 'follow'
+  view: View = 'eyes'
+  readonly eyes = new Eyes()
   private side: 1 | -1 = 1 // which way the open face runs
   private angle = 0 // where the camera is around him
   private reach = 4
   private rise = 1.4
   private look = new THREE.Vector3(0, 0.8, -8)
-  private yaw = 0 // added by the mouse
-  private pitch = 0
+  yaw = 0 // added by the mouse
+  pitch = 0
   private zoom = 1
   private idle = 9
   private barrel = 0
@@ -31,12 +37,25 @@ export class FollowCamera {
   /** Straight to the opening shot, with no swing. */
   cut(surf: SurfPhysics) {
     this.yaw = this.pitch = this.lift = this.sink = 0
+    this.eyes.on = false
     this.y = surf.y
     const s = this.frame(surf, 0, 0)
     this.angle = Math.atan2(s.offset.x, s.offset.z)
     this.reach = Math.hypot(s.offset.x, s.offset.z)
     this.rise = s.offset.y
     this.look.copy(s.look)
+  }
+
+  /** Out through the back of his head. From there it swings round to the next shot. */
+  private stepOut(camera: THREE.PerspectiveCamera, surf: SurfPhysics) {
+    this.eyes.on = false
+    this.yaw = this.pitch = this.lift = this.sink = this.roll = 0
+    this.angle = surf.heading + Math.PI
+    this.reach = 0.7
+    this.y = surf.y
+    this.rise = camera.position.y - surf.y + 0.15
+    this.look.set(Math.sin(surf.heading) * 4, 0.8, Math.cos(surf.heading) * 4)
+    camera.near = 0.12
   }
 
   private was: SurfPhysics['mode'] = 'sit'
@@ -113,7 +132,7 @@ export class FollowCamera {
     return shot
   }
 
-  update(camera: THREE.PerspectiveCamera, dt: number, time: number, surf: SurfPhysics, mouse: { x: number; y: number; zoom: number }) {
+  update(camera: THREE.PerspectiveCamera, dt: number, time: number, sea: OceanField, surf: SurfPhysics, rider: Rider, mouse: { x: number; y: number; zoom: number }) {
     const { mode, wave } = surf
     // After a fall it follows the board again and not him, but slides from one to the other.
     if (this.was === 'wipeout' && mode !== 'wipeout') this.gap.add(new THREE.Vector3(this.from.x - surf.x, 0, this.from.z - surf.z)).clampLength(0, 3)
@@ -135,6 +154,14 @@ export class FollowCamera {
       this.yaw *= 1 - damp(2, dt)
       this.pitch *= 1 - damp(2, dt)
     }
+
+    // From the moment the wave has him until the ride is over, you are him.
+    if (this.view === 'eyes' && (mode === 'stand' || (mode === 'prone' && surf.caught))) {
+      if (!this.eyes.on) this.yaw = this.pitch = 0
+      this.yaw = clamp(this.yaw, -2.5, 2.5)
+      return this.eyes.update(camera, dt, time, sea, surf, rider, this.side, this)
+    }
+    if (this.eyes.on) this.stepOut(camera, surf)
 
     const portrait = clamp(1.2 - camera.aspect, 0, 0.7)
     const s = this.frame(surf, time, portrait)
