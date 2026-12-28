@@ -67,6 +67,7 @@ export class Bubbles {
       m.frustumCulled = false
       this.group.add(m)
     }
+    this.group.visible = false // nothing to see until he is under
     parent.add(this.group)
   }
 

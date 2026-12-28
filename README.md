@@ -67,8 +67,10 @@ and `forest.ts`, `palms.ts` and `beach.ts` plant it. The sun never moves, so `sh
 The sea is recorded, not synthesised. `tools/build-sound.sh` cuts loops and single takes from real recordings, and `src/audio/Sound.ts` mixes them by
 what the surfer is doing: how near the wave is, his speed, the barrel, his head under water. Only the music is played by the computer.
 
-The surfer is built by `tools/build-surfer.py`. It shapes a body and a face of his own, lays the detail of a scanned skin over it (`tools/face-fit.json` says which
-point goes where), paints his freckles, stubble and body hair, and lets a cloth simulation hang the shorts. `src/character/skin.ts` lights him: light passes through thin
+There are ten surfers. `?surfer=1` to `?surfer=10` tries them on, and it can be joined with a look: `?surfer=3&look=2`. Each is one entry in `src/character/people.json`:
+build, face, skin, hair, beard, eyes, and shorts or wetsuit. Hair, eyes and shorts colours change at once; for the rest run `tools/build-surfer.py` with his number, which writes
+`public/surfers/<number>/`. It shapes body and face, colours the skin from a photograph, lays the fine detail of a scanned skin over it (`tools/face-fit.json` says which
+point goes where), grows brows, lashes and beard, and lets a cloth simulation hang the shorts. `src/character/skin.ts` lights him: light passes through thin
 parts such as ears, pores catch the sun, and water films and beads on him while he is wet. `hair.ts` moves his hair over the true shape of his skull. For how to photograph
 and judge a figure like this we leaned on the guides in [threejs-game-rendering](https://github.com/marginsystems/threejs-game-rendering).
 
@@ -76,8 +78,8 @@ Files in `public/` are made by the scripts in `tools/`.
 
 ## Credits
 
-- Surfer's body: [MakeHuman](https://static.makehumancommunity.org/), CC0
-- Surfer's skin detail (pores, stubble, creases; not the face itself): "Infinite, 3D Head Scan" by Lee Perry-Smith, [Triplegangers](http://www.triplegangers.com),
+- Surfers' bodies and the photographs behind their skin colour: [MakeHuman](https://static.makehumancommunity.org/) (Data Collection AB, Joel Palmius, Jonas Hauquier), CC0, the photographs by way of [ara3d-data](https://www.npmjs.com/package/ara3d-data)
+- Surfers' skin detail (pores, stubble, creases; not the faces themselves): "Infinite, 3D Head Scan" by Lee Perry-Smith, [Triplegangers](http://www.triplegangers.com),
   [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), by way of [separable-sss](https://github.com/iryoku/separable-sss). Changed: warped onto another face, recoloured, brows and lids repainted, cut into a tile for the body
 - Sounds, cut and levelled for the game, by way of [Blanket](https://github.com/rafaelmardojai/blanket/blob/master/SOUNDS_LICENSING.md):
   [waves](https://freesound.org/people/Luftrum/sounds/48412/) by Luftrum, CC BY; and, all CC0,

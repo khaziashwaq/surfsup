@@ -23,16 +23,16 @@ export class Skin {
     maps.pores.repeat.setScalar(PORES)
     const drops = droplets()
     // One drop map, at the same real size on both: the face map covers about 0.4 m, the body map 2.1 m.
-    this.head = this.make(maps.face, maps.faceRelief, drops, 1.7, 2048, 1.1)
-    this.body = this.make(maps.body, maps.pores, drops, 9 / PORES, 1024, 0.85)
+    this.head = this.make(maps.face, maps.faceRelief, drops, 1.7, 2048, 1.1, 0.9)
+    this.body = this.make(maps.body, maps.pores, drops, 9 / PORES, 1024, 0.85, 2.2)
   }
 
   set wetness(v: number) {
     this.wet.value = v
-    for (const m of [this.body, this.head]) m.clearcoat = 0.12 + v * 0.6
+    for (const m of [this.body, this.head]) m.clearcoat = 0.12 + v * 0.42
   }
 
-  private make(map: THREE.Texture, relief: THREE.Texture, drops: THREE.Texture, dropScale: number, texels: number, depth: number) {
+  private make(map: THREE.Texture, relief: THREE.Texture, drops: THREE.Texture, dropScale: number, texels: number, depth: number, rise: number) {
     const m = new THREE.MeshPhysicalMaterial({ map, normalMap: relief, roughness: 0.5, clearcoat: 0.3, clearcoatRoughness: 0.2, specularIntensity: 0.75 })
     m.normalScale.setScalar(depth)
     m.onBeforeCompile = (s) => {
@@ -78,6 +78,13 @@ export class Skin {
       put('#include <normal_fragment_maps>', /* glsl */ `
         vec3 skinMap = texture2D(normalMap, vNormalMapUv).xyz;
         vec2 skinTilt = (skinMap.xy * 2.0 - 1.0) * normalScale;
+        // The photograph of his skin also tells where it rises and folds: veins, tendons, the lines of the muscles.
+        float soft = max(${(rise > 1).toString()} ? 3.0 : 2.6, log2(max(length(dFdx(vMapUv)), length(dFdy(vMapUv))) * 2048.0 + 1e-6));
+        vec2 apart = vec2(exp2(soft) * 0.6 / 2048.0, 0.0);
+        vec3 weigh = vec3(0.3, 0.59, 0.11);
+        float lum0 = dot(textureLod(map, vMapUv - apart.xy, soft).rgb, weigh), lum1 = dot(textureLod(map, vMapUv + apart.xy, soft).rgb, weigh);
+        float lum2 = dot(textureLod(map, vMapUv - apart.yx, soft).rgb, weigh), lum3 = dot(textureLod(map, vMapUv + apart.yx, soft).rgb, weigh);
+        skinTilt -= clamp(vec2(lum1 - lum0, lum3 - lum2) / (lum0 + lum1 + 0.02), -0.1, 0.1) * ${rise.toFixed(2)};
         skinCavity = skinMap.z / 0.62;
         skinPlain = normal;
         normal = normalize(tbn * vec3(skinTilt, 1.0));
@@ -96,8 +103,14 @@ export class Skin {
         material.specularColor *= dent;
         material.clearcoat *= mix(0.12, 1.0, max(skinFilm * uWet, bead)) * mix(dent, 1.0, bead);
         material.clearcoatRoughness = clamp(mix(mix(0.42, 0.19, skinFilm), 0.07, bead) + 0.16 * blur, 0.06, 1.0);`)
-      // The sun on wet skin is bright, but never a lamp: past this it would flare on the lens.
-      put('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(2.2));')
+      // Low sun skimming a wet forehead or shoulder would turn it into a white patch. Real water there breaks up and lets skin through.
+      put('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+          float behind = mix(0.07, 1.0, smoothstep(-0.7, 0.35, dot(normalize(vViewPosition), directionalLights[0].direction)));
+          reflectedLight.directSpecular *= behind; reflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / 0.2;
+          clearcoatSpecularDirect *= mix(behind, 1.0, bead); clearcoatSpecularDirect /= 1.0 + clearcoatSpecularDirect / mix(0.35, 1.5, bead);
+        #endif`)
+      put('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(1.25));')
     }
     m.customProgramCacheKey = () => 'skin' + texels
     return m
