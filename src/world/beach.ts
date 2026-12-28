@@ -7,17 +7,19 @@ import { GRID, hash, landHeight, noise } from './terrain'
 
 export type Spot = { x: number; z: number; size: number; turn: number; y?: number; tip?: number }
 
-/** Scanned things lying about: lit by the scene, darkened by the hills' shadow, soaked below the splash line, seen through the same air. */
+/** Scanned things lying about: lit by the scene, darkened by the hills' shadow, soaked below the splash line (0 for what lies under water), seen through the same air. */
 export function outside(from: THREE.Material, light: THREE.Texture, tint: string, wetTo: number, grey: number) {
   const mat = (from as THREE.MeshStandardMaterial).clone()
   mat.color.set(tint)
+  // Without this, three.js takes every material made here for the same one and draws them all like the first.
+  mat.customProgramCacheKey = () => `outside ${wetTo} ${grey}`
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, outdoors, { uLight: { value: light } })
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = (instanceMatrix * vec4(position, 1.0)).xyz;')
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vAt; uniform sampler2D uLight;\n${noiseMapGLSL}\n${airGLSL}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        float damp = 1.0 - smoothstep(${(wetTo * 0.4).toFixed(2)}, ${wetTo.toFixed(2)}, vAt.y + (vnoise(vAt.xz * 3.0) - 0.5) * 0.3);
+        float damp = ${wetTo > 0 ? `1.0 - smoothstep(${(wetTo * 0.4).toFixed(2)}, ${wetTo.toFixed(2)}, vAt.y + (vnoise(vAt.xz * 3.0) - 0.5) * 0.3)` : '0.0'}; // under water nothing glistens
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.4, 0.5, 0.1))) * vec3(1.04, 1.0, 0.93), ${grey.toFixed(2)}) * (1.0 - 0.45 * damp); roughnessFactor = mix(roughnessFactor, 0.25, damp);`)
       .replace('#include <opaque_fragment>', `
         outgoingLight *= mix(0.3, 1.0, texture2D(uLight, (vAt.xz - vec2(${GRID.x.toFixed(1)}, ${GRID.z.toFixed(1)})) / vec2(${(GRID.w * GRID.cell).toFixed(1)}, ${(GRID.h * GRID.cell).toFixed(1)})).r);

@@ -32,6 +32,10 @@ export interface LooseBodies {
 export type Place = { lineup: { x: number; z: number }; bounds: { x: [number, number]; z: [number, number] } }
 
 const SPIN_TIME = 0.75
+/** How long he can lie on a steep face before the nose goes under: once it has him, long enough to see the word and press the key. */
+const STEEP = { before: 0.55, caught: 1.35 }
+/** Pressing a little early means: up as soon as it takes me. */
+const EAGER = 0.6
 const DIVE_TIME = 2.7
 const DIVE_DEPTH = 1.3 // metres, where there is that much water
 /** Shallower than the first he stands up and walks; deeper than the second he gets back on. */
@@ -78,6 +82,7 @@ export class SurfPhysics {
   private catchTimer = 0
   private steepTimer = 0
   private slowTimer = 0
+  private eager = 0 // seconds left of having pressed early
   private chasing = 0 // id of the wave he is trying to catch
   private spinFrom = 0
   private spinBy = 0
@@ -114,7 +119,7 @@ export class SurfPhysics {
 
   private setMode(mode: Mode) {
     this.mode = mode
-    this.modeTime = this.catchTimer = this.steepTimer = this.slowTimer = 0
+    this.modeTime = this.catchTimer = this.steepTimer = this.slowTimer = this.eager = 0
     this.paddling = this.inBarrel = false
     if (mode !== 'stand') {
       this.caught = false
@@ -333,16 +338,23 @@ export class SurfPhysics {
 
     const onFace = u > -0.3 && u < 6 && this.slope > 0.2
     this.catchTimer = onFace && this.vz > w.speed * 0.75 ? this.catchTimer + dt : 0
-    if (this.catchTimer > 0.12) this.caught = true
+    if (this.catchTimer > 0.12) {
+      if (!this.caught) this.steepTimer = 0
+      this.caught = true
+    }
     if (this.caught && (u > 7 || u < -1.5)) this.caught = false
 
     // Lying down on a face this steep for long buries the nose.
     this.steepTimer = this.slope > 0.6 ? this.steepTimer + dt : 0
-    if (this.steepTimer > 0.55) {
+    if (this.steepTimer > (this.caught ? STEEP.caught : STEEP.before)) {
       return this.wipeout(this.caught ? 'Nosedive! Pop up as soon as it lifts you.' : 'Nosedive! You were too slow. Start paddling sooner.', 'nose')
     }
-    if (input.pop && w.ahead < 16) {
-      if (!this.caught) return this.wipeout('Too early. Wait until the wave is carrying you.', 'balance')
+    if (input.pop && w.ahead < 16 && !this.caught && !this.eager) this.eager = EAGER
+    else if (this.eager && !this.caught) {
+      this.eager = Math.max(0, this.eager - dt)
+      if (!this.eager) return this.wipeout('Too early. Wait until the wave is carrying you.', 'balance')
+    }
+    if (this.caught && (input.pop || this.eager)) {
       this.ride = noRide()
       this.setMode('stand')
       this.caught = true

@@ -4,13 +4,20 @@ import { outside, scatter, meshes, type Spot } from './beach'
 import { shared } from './light'
 import { hash, noise } from './terrain'
 
+/** Coral further off than this, in metres, is lost in the blue. */
+const REACH = 20
+const MOST = 48 // of one kind at once
+
 /** What lives on the bottom of the bay. Only drawn while the lens is under water. */
 export class Reef {
   readonly group = new THREE.Group()
   private clock = { value: 0 }
   private home = { value: new THREE.Vector4() } // where the shoals are heading past: x, y, z, since when
 
-  constructor(parent: THREE.Object3D, rocks: THREE.Group, light: THREE.Texture, amount: number) {
+  private coral: { mesh: THREE.InstancedMesh; all: THREE.Matrix4[]; lift: number }[] = []
+  private near = new THREE.Vector2(Infinity, 0) // where the coral was last laid out for
+
+  constructor(parent: THREE.Object3D, rocks: THREE.Group, coral: THREE.Group, light: THREE.Texture, amount: number) {
     // Reef heads in clusters, half sunk in the sand.
     const spots: Spot[] = []
     for (let i = 0; spots.length < 300 && i < 9000; i++) {
@@ -21,14 +28,88 @@ export class Reef {
       const size = Math.min(0.35 + 1.1 * hash(i, 94) ** 2, -bed * 0.34)
       if (size > 0.2) spots.push({ x, z, size, turn: hash(i, 95) * 6.28, tip: (hash(i, 96) - 0.5) * 0.7, y: bed + size * 0.16 })
     }
-    scatter(this.group, meshes(rocks), spots, (m) => outside(m, light, '#b9a58c', -9, 0.35))
+    scatter(this.group, meshes(rocks), spots, (m) => outside(m, light, '#8f7f6b', 0, 0.35))
+    this.plant(coral, spots, light)
     this.group.add(this.grass(Math.round(2600 * amount)), this.fish(Math.round(150 * amount)))
     parent.add(this.group)
   }
 
-  update(time: number, seen: boolean) {
+  update(time: number, seen: boolean, at: { x: number; z: number }) {
     this.clock.value = time
     this.group.visible = seen
+    if (seen && Math.hypot(at.x - this.near.x, at.z - this.near.y) > 5) this.gather(at.x, at.z)
+  }
+
+  /** Coral grows on and round the rock heads, a few kinds to a head, and in gardens of its own on the sand. */
+  private plant(coral: THREE.Group, heads: Spot[], light: THREE.Texture) {
+    const shapes = meshes(coral)
+    this.coral = shapes.map((shape) => {
+      shape.updateWorldMatrix(true, false)
+      const skin = outside(shape.material as THREE.Material, light, '#ffffff', 0, 0)
+      skin.color.setRGB(4.6, 1.7, 1.8) // what the water takes out of them, given back
+      const mesh = new THREE.InstancedMesh(shape.geometry, skin, MOST)
+      mesh.frustumCulled = false
+      mesh.name = 'coral'
+      mesh.count = 0
+      this.group.add(mesh)
+      // How far its middle has to be from the sand for its foot to be buried.
+      const box = new THREE.Box3().setFromObject(shape)
+      return { mesh, all: [], lift: -box.min.y - 0.24 * (box.max.y - box.min.y) }
+    })
+    const spin = new THREE.Euler()
+    const at = new THREE.Vector3()
+    const sit = (k: number, x: number, z: number, y: number, size: number, i: number) => {
+      const s = size * (0.75 + 0.5 * hash(i, 105))
+      spin.set((hash(i, 106) - 0.5) * 0.5, hash(i, 107) * 6.28, (hash(i, 108) - 0.5) * 0.5, 'YXZ')
+      const m = new THREE.Matrix4().makeRotationFromEuler(spin).scale(new THREE.Vector3(s, s, s)).setPosition(at.set(x, y + this.coral[k].lift * s, z))
+      this.coral[k].all.push(m.multiply(shapes[k].matrixWorld))
+    }
+    heads.forEach((head, h) => {
+      const kinds = Math.floor(hash(h, 100) * shapes.length)
+      const many = 3 + Math.floor(5 * hash(h, 101))
+      for (let j = 0; j < many; j++) {
+        const i = h * 16 + j
+        const a = hash(i, 102) * 6.28
+        const out = head.size * (0.25 + 0.9 * hash(i, 103))
+        const x = head.x + Math.cos(a) * out
+        const z = head.z + Math.sin(a) * out
+        const bed = sandHeight(x, z)
+        const size = Math.min(0.55, 0.24 + head.size * 0.26, -bed * 0.18)
+        // Those nearer the middle stand on the rock.
+        const lift = head.size * 0.42 * Math.max(0, 1 - (out / head.size) ** 2)
+        if (size > 0.12) sit((kinds + (j % 3)) % shapes.length, x, z, bed + lift, size, i)
+      }
+    })
+    // Gardens: crowded in the middle, thinning out to sand, with channels between.
+    for (let g = 0; g < 64; g++) {
+      const cx = (hash(g, 110) - 0.5) * 200
+      const cz = 2 + 62 * hash(g, 111)
+      const wide = 2.2 + 3.4 * hash(g, 112)
+      const kinds = Math.floor(hash(g, 113) * shapes.length)
+      for (let j = 0; j < 9 * wide; j++) {
+        const i = 9000 + g * 64 + j
+        const a = hash(i, 114) * 6.28
+        const out = wide * hash(i, 115) ** 0.8
+        const x = cx + Math.cos(a) * out
+        const z = cz + Math.sin(a) * out
+        const bed = sandHeight(x, z)
+        const size = Math.min((0.28 + 0.4 * hash(i, 116) ** 1.5) * (1.15 - (0.6 * out) / wide), -bed * 0.2)
+        // Mostly two or three kinds together, with a stranger among them.
+        const k = hash(i, 117) < 0.75 ? kinds + (j % 3) : Math.floor(hash(i, 118) * 8)
+        if (size > 0.1) sit(k % shapes.length, x, z, bed, size, i)
+      }
+    }
+  }
+
+  /** Lays out only what is close enough to be seen through the water. */
+  private gather(x: number, z: number) {
+    this.near.set(x, z)
+    for (const { mesh, all } of this.coral) {
+      let n = 0
+      for (const m of all) if (n < MOST && Math.hypot(m.elements[12] - x, m.elements[14] - z) < REACH) mesh.setMatrixAt(n++, m)
+      mesh.count = n
+      mesh.instanceMatrix.needsUpdate = true
+    }
   }
 
   /** Shoals cross in front of someone who has just gone under. */

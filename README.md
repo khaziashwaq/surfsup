@@ -25,6 +25,17 @@ https://vercel.com/new and keep the detected Vite settings.
 
 Arrow keys work too, and phones get buttons.
 
+## What there is to do
+
+Every wave is scored out of ten, as in a contest: for turns made hard, fast and close to the breaking lip, for time in the barrel and for the
+size of the wave. `src/surf/Judge.ts` only watches what the board really does; there is no button for points. Doing the same turn again is worth less each time,
+and a fall costs a quarter of the score. Your best two waves count.
+
+There are twelve dares, from "stand up" to "score a 9". One is shown at a time, but any of them counts whenever it is done. They are kept between visits, and are listed in `src/game/dares.ts`.
+
+Kai sits in the channel and shouts: when to paddle, when to stand, what went wrong, and now and then something kind. Every line is in `src/game/kai.ts`.
+After changing one, run `tools/build-voice.py`; a line with no recording is still shown as text.
+
 ## How it fits together
 
 React and React Three Fiber host the game, and Zustand carries what the interface shows.
@@ -32,7 +43,7 @@ React and React Three Fiber host the game, and Zustand carries what the interfac
 | Folder | What it does |
 |---|---|
 | `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU; `lip` knows where the thrown lip is, for keeping his eyes out of it |
-| `src/surf` | `SurfPhysics` moves the board. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
+| `src/surf` | `SurfPhysics` moves the board and `Judge` scores the ride. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
 | `src/character` | The surfer: `Moves` decides what he is trying to do and `Rider` lets his body try; then rig, poses, hair, board, leash |
 | `src/camera` | `Eyes` is the view through his eyes, from the moment a wave has him until the ride ends; `FollowCamera` is every other shot, mouse look, title shot |
 | `src/world` | Sky, sun, land, and `destinations.ts`, which describes each surf spot |
@@ -57,7 +68,8 @@ The sky is worked out, not photographed. `src/world/sky.ts` marches sunlight thr
 repainting a small piece of the clouds each frame. Reflections and ambient light come from the same sky.
 
 Under water, `src/ocean/Underwater.ts` works on the finished picture and its depth: colour lost with distance, shafts of light, nets of light on
-everything, and the cloud of air under a broken wave. `src/fx/Bubbles.ts` and `src/world/reef.ts` add bubbles, sea grass, rocks and fish.
+everything, and the cloud of air under a broken wave. `src/fx/Bubbles.ts` and `src/world/reef.ts` add bubbles, sea grass, rocks, fish
+and coral gardens. The corals are grown by `tools/build-coral.py`, each kind by the rules it really grows by, and only those within twenty metres are drawn.
 `src/fx/MotionBlur.ts` smears what crosses the frame while the shutter is open, but keeps the surfer sharp.
 
 The island is not drawn by hand. `tools/build-land.mjs` raises volcanic peaks, lets rain wear them down for a few thousand rounds, then works out
@@ -65,7 +77,8 @@ where sun and sky reach and which slopes a surfer can ever see. `src/world/terra
 and `forest.ts`, `palms.ts` and `beach.ts` plant it. The sun never moves, so `shade.ts` draws the long palm shadows only once, at the start.
 
 The sea is recorded, not synthesised. `tools/build-sound.sh` cuts loops and single takes from real recordings, and `src/audio/Sound.ts` mixes them by
-what the surfer is doing: how near the wave is, his speed, the barrel, his head under water. Only the music is played by the computer.
+what the surfer is doing: how near the wave is, his speed, the barrel, his head under water. Kai's voice
+and the music are made by `tools/build-voice.py` and `tools/build-music.py`. Each tune plays from the top, then goes round the part of itself that joins up best.
 
 There are ten surfers. `?surfer=1` to `?surfer=10` tries them on, and it can be joined with a look: `?surfer=3&look=2`. Each is one entry in `src/character/people.json`:
 build, face, skin, hair, beard, eyes, and shorts or wetsuit. Hair, eyes and shorts colours change at once; for the rest run `tools/build-surfer.py` with his number, which writes
@@ -78,6 +91,10 @@ Files in `public/` are made by the scripts in `tools/`.
 
 ## Credits
 
+- Kai's voice: [Kokoro](https://github.com/hexgrad/kokoro) by hexgrad, Apache 2.0. The lines are checked with [Whisper](https://github.com/openai/whisper)
+- Music: composed with [ACE-Step 1.5](https://github.com/ACE-Music/ACE-Step-1.5), MIT
+- Corals: grown with [Infinigen](https://github.com/princeton-vl/infinigen) by Princeton Vision & Learning Lab, BSD 3-Clause, and [Blender](https://www.blender.org)
+- The shape of the goals, small ones inside larger ones, follows [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios), MIT
 - Surfers' bodies and the photographs behind their skin colour: [MakeHuman](https://static.makehumancommunity.org/) (Data Collection AB, Joel Palmius, Jonas Hauquier), CC0, the photographs by way of [ara3d-data](https://www.npmjs.com/package/ara3d-data)
 - Surfers' skin detail (pores, stubble, creases; not the faces themselves): "Infinite, 3D Head Scan" by Lee Perry-Smith, [Triplegangers](http://www.triplegangers.com),
   [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), by way of [separable-sss](https://github.com/iryoku/separable-sss). Changed: warped onto another face, recoloured, brows and lids repainted, cut into a tile for the body

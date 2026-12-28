@@ -38,13 +38,13 @@ const HIS = `surfers/${WHO}/`
 const PHOTOS = ['foam.webp', HIS + 'face.webp', 'face-relief.webp', HIS + 'skin.webp', 'pores.webp', ...(PERSON.suit ? [HIS + 'suit.webp'] : [])].map(file)
 
 const GROUND = ['sand.jpg', 'sand-wet.jpg', 'land-light.webp', 'canopy.webp', 'canopy-tone.webp', 'cliff.webp', 'ledges.webp', 'creeper.webp', 'trees.webp', 'trees-tilt.webp', 'bark.webp'].map(file)
-const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb'].map(file)
+const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb', 'coral.glb'].map(file)
 
 /** Loads everything first, so that nothing below is ever built twice. */
 export function Scene({ session }: With) {
   const [foam, face, faceRelief, body, pores, suit = null] = useLoader(THREE.TextureLoader, PHOTOS)
   const [sand, wet, light, canopy, tone, cliff, ledges, creeper, trees, tilt, bark] = useLoader(THREE.TextureLoader, GROUND)
-  const [rocks, ...wood] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
+  const [rocks, trunkA, trunkB, twigs, coral] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
   const figure = useGLTF(file(HIS + 'surfer.glb'), false, false)
   const data = JSON.parse(useLoader(THREE.FileLoader, file(HIS + 'surfer.json')) as string) as SurferData
   const [works] = useState<Works>({})
@@ -55,7 +55,7 @@ export function Scene({ session }: With) {
       <Camera session={session} works={works} />
       <Lights session={session} />
       <Sea session={session} foam={foam} works={works} />
-      <Land session={session} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={wood} />
+      <Land session={session} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={[trunkA, trunkB, twigs]} coral={coral} />
       <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={{ face, faceRelief, body, pores }} suit={suit} />
       <SprayFx session={session} />
       <Film session={session} works={works} />
@@ -162,7 +162,7 @@ function Land({ session, ...files }: With & NatureFiles) {
   useEffect(() => session.on((e) => {
     if (e.type === 'dive' || e.type === 'wipeout') reef.visit(session.surf.x, session.surf.z, session.surf.heading, session.time)
   }), [session, reef])
-  useFrame(() => reef.update(session.time, submerged.value > 0), Phase.effects)
+  useFrame(() => reef.update(session.time, submerged.value > 0, session.surf), Phase.effects)
   return <primitive object={group} />
 }
 

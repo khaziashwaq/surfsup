@@ -5,6 +5,7 @@ import { useProgress as useLoading } from '@react-three/drei'
 import type { Held, Press } from '../core/Input'
 import { quality, touch } from '../core/device'
 import { useGame, useProgress } from '../core/store'
+import { DARES, rankFor } from '../game/dares'
 import { Meter, Scene } from '../game/Scene'
 import { Session } from '../game/Session'
 
@@ -92,9 +93,10 @@ function Title({ loaded, failed, start }: { loaded: boolean; failed: boolean; st
 }
 
 function Hud() {
-  const { hint, urgent, arms, speed, distance, result, toast } = useGame((s) => s.hud)
+  const { hint, urgent, arms, speed, distance, result, toast, score, move, kai } = useGame((s) => s.hud)
   const muted = useGame((s) => s.muted)
-  const best = useProgress((s) => s.best)
+  const { best, heat, dares } = useProgress()
+  const next = DARES.find((d) => !dares.includes(d.id))
   return (
     <div id="hud">
       <div id="hint" role="status" className={urgent ? 'urgent' : ''}>{toast || hint}</div>
@@ -106,18 +108,27 @@ function Hud() {
       )}
       {speed !== undefined && (
         <div id="ride">
-          <b>{speed}</b> km/h
-          <div>{distance} m</div>
+          <b>{(score ?? 0).toFixed(1)}</b>
+          <div>{speed} km/h · {distance} m</div>
         </div>
       )}
+      {move && <div id="move" key={move}>{move}</div>}
+      {kai && <div id="kai"><b>Kai</b> {kai}</div>}
+      <div id="dare">
+        <div className="rank">{rankFor(dares.length)} <span>{dares.length} of {DARES.length}</span></div>
+        <div>{next ? next.text : 'Every dare done'}</div>
+      </div>
       <div id="best">
+        {heat > 0 && <div>Best two waves {heat.toFixed(1)}</div>}
         {best > 0 && <div>Longest ride {Math.round(best)} m</div>}
         {muted && <div>Sound off</div>}
       </div>
       {result && (
         <div id="result">
+          <b className="score">{result.score.toFixed(1)}</b>
           <div className="title">{result.title}</div>
           <div>{result.stats}</div>
+          {result.dare && <div className="note">Dare done: {result.dare}</div>}
           {result.note && <div className="note">{result.note}</div>}
         </div>
       )}

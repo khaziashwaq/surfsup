@@ -6,7 +6,7 @@ import { makePalms } from './palms'
 import { Reef } from './reef'
 import { makeShade } from './shade'
 
-export type NatureFiles = { ground: GroundMaps; trees: THREE.Texture; tilt: THREE.Texture; bark: THREE.Texture; rocks: THREE.Group; wood: THREE.Group[] }
+export type NatureFiles = { ground: GroundMaps; trees: THREE.Texture; tilt: THREE.Texture; bark: THREE.Texture; rocks: THREE.Group; wood: THREE.Group[]; coral: THREE.Group }
 
 /** The whole island, from the wet sand to the peaks. */
 export function makeNature(gl: THREE.WebGLRenderer, scene: THREE.Object3D, files: NatureFiles, amount: { land: number; trees: number; palms: number; tufts: number }) {
@@ -16,5 +16,5 @@ export function makeNature(gl: THREE.WebGLRenderer, scene: THREE.Object3D, files
   const rocks = boulders(scene, files.rocks, files.ground.light)
   makeGround(scene, files.ground, amount.land, makeShade(gl, [...palms, ...wood, ...rocks, grass]))
   makeForest(scene, files.trees, files.tilt, files.ground.light, amount.trees)
-  return new Reef(scene, files.rocks, files.ground.light, amount.land)
+  return new Reef(scene, files.rocks, files.coral, files.ground.light, amount.land)
 }

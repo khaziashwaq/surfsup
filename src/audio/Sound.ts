@@ -1,30 +1,36 @@
 import { clamp, smoothstep } from '../core/math'
 import type { SurfPhysics } from '../surf/SurfPhysics'
+import music from './music.json'
+import voice from './voice.json'
 
-const NOTES = [220, 261.6, 329.6, 392, 440, 523.3, 659.3, 784]
-const PATTERN = [0, 2, 4, 5, 3, 5, 4, 6, 1, 3, 5, 6, 4, 7, 5, 6]
+/** Where each of Kai's lines is in voice.m4a: from, and how long, in seconds. */
+const LINES: Record<string, number[]> = voice
+/** Each tune plays from its beginning, then goes round and round from here, for so long, in seconds. */
+const TUNES: Record<string, { from: number; long: number }> = music
 
 const fetched = new Map<string, Promise<ArrayBuffer>>()
 /** Starts the downloads early; nothing waits for them. */
 export function loadSounds(url: (name: string) => string) {
-  for (const n of ['surf', 'rush', 'wind', 'birds', 'crash', 'slap']) {
+  for (const n of ['surf', 'rush', 'wind', 'birds', 'crash', 'slap', 'voice', 'waiting', 'riding']) {
     const file = fetch(url(`${n}.m4a`)).then((r) => r.arrayBuffer())
     file.catch(() => {}) // no sound is better than no game
     fetched.set(n, file)
   }
 }
 
-/** The sea and everything in it are recordings of the real thing. Only the music is played by the computer. */
+/** The sea and everything in it are recordings of the real thing. The music and Kai's voice are made by tools/build-music.py and build-voice.py. */
 export class Sound {
   private ctx = new AudioContext()
   private master = this.ctx.createGain()
   private filter = this.ctx.createBiquadFilter()
-  private music = this.ctx.createGain()
-  private loops: Record<string, GainNode> = {}
+  private bed = this.ctx.createGain() // everything but Kai
+  private mouth = this.ctx.createBiquadFilter()
+  private spoken: AudioBuffer | undefined
+  private speaking: AudioBufferSourceNode | undefined
+  private loops: Record<string, { gain: GainNode; start: (at: number) => void }> = {}
+  private rode = false
   private takes: Record<string, { buffer: AudioBuffer; length: number; last: number }> = {}
   private broke = -1 // the last wave heard breaking
-  private nextNote = 0
-  private step = 0
   muted = false
 
   constructor() {
@@ -34,15 +40,25 @@ export class Sound {
     limit.ratio.value = 12
     this.filter.type = 'lowpass'
     this.filter.frequency.value = 6000
-    this.filter.connect(limit).connect(this.master).connect(ctx.destination)
-    this.music.gain.value = 0
-    this.music.connect(this.filter)
+    this.filter.connect(this.bed).connect(limit).connect(this.master).connect(ctx.destination)
+    // A voice across open water: no bass to it, and a little of it comes back off the cliffs.
+    this.mouth.type = 'highpass'
+    this.mouth.frequency.value = 170
+    const cliff = ctx.createDelay()
+    const far = ctx.createGain()
+    cliff.delayTime.value = 0.19
+    far.gain.value = 0.1
+    this.mouth.connect(limit)
+    this.mouth.connect(cliff).connect(far).connect(limit)
     const parts = [
       this.loop('sea', 'surf', 1),
       this.loop('roar', 'surf', 0.72, 23), // the same sea, slower and deeper: white water close by
       this.loop('rush', 'rush', 1.35),
       this.loop('wind', 'wind', 1),
       this.loop('birds', 'birds', 1),
+      this.tune('waiting'),
+      this.tune('riding'),
+      this.decode('voice').then((b) => void (this.spoken = b)),
       this.cut('crash', 5),
       this.cut('slap', 1),
     ]
@@ -76,15 +92,34 @@ export class Sound {
         b[i] = a[i] * Math.sin(t) + a[n + i] * Math.cos(t)
       }
     }
-    const src = ctx.createBufferSource()
-    src.buffer = buffer
-    src.loop = true
-    src.playbackRate.value = rate
+    this.round(name, buffer, rate, 0, n / sr, from)
+  }
+
+  /** The music: from the top, then round. */
+  private async tune(name: string) {
+    this.round(name, await this.decode(name), 1, TUNES[name].from, TUNES[name].long)
+  }
+
+  /** Round and round, silent until its level is raised. */
+  private round(name: string, buffer: AudioBuffer, rate: number, first: number, long: number, from = 0) {
+    const { ctx } = this
     const gain = ctx.createGain()
     gain.gain.value = 0
-    src.connect(gain).connect(this.filter)
-    src.start(0, from)
-    this.loops[name] = gain
+    gain.connect(this.filter)
+    let src: AudioBufferSourceNode | undefined
+    const start = (at: number) => {
+      src?.stop()
+      src = ctx.createBufferSource()
+      src.buffer = buffer
+      src.loop = true
+      src.loopStart = first
+      src.loopEnd = first + long
+      src.playbackRate.value = rate
+      src.connect(gain)
+      src.start(0, at)
+    }
+    start(from)
+    this.loops[name] = { gain, start }
   }
 
   /** One of several takes, never the same twice running, and never quite the same pitch. */
@@ -103,7 +138,7 @@ export class Sound {
   }
 
   private level(name: string, to: number, time: number) {
-    this.loops[name]?.gain.setTargetAtTime(to, this.ctx.currentTime, time)
+    this.loops[name]?.gain.gain.setTargetAtTime(to, this.ctx.currentTime, time)
   }
 
   resume() {
@@ -119,7 +154,47 @@ export class Sound {
     this.play('crash', hard, 1.05 - 0.2 * hard)
   }
 
-  update(surf: SurfPhysics) {
+  lengthOf(line: string) {
+    return LINES[line]?.[1]
+  }
+
+  /** Kai says it, over whatever Kai was saying. The sea and the music make room. */
+  speak(line: string) {
+    const at = LINES[line]
+    if (!at || !this.spoken) return
+    this.speaking?.stop()
+    const src = (this.speaking = this.ctx.createBufferSource())
+    src.buffer = this.spoken
+    // Shouted over a wave, called across quiet water.
+    const volume = this.ctx.createGain()
+    volume.gain.value = this.rode ? 0.95 : 0.48
+    src.connect(volume).connect(this.mouth)
+    src.start(0, at[0], at[1])
+    const t = this.ctx.currentTime
+    this.bed.gain.cancelScheduledValues(t)
+    this.bed.gain.setTargetAtTime(0.55, t, 0.06)
+    this.bed.gain.setTargetAtTime(1, t + at[1], 0.35)
+  }
+
+  /** Three notes up: a dare done. */
+  chime() {
+    const t = this.ctx.currentTime + 0.05
+    ;[659.3, 830.6, 987.8].forEach((f, i) => {
+      for (const [mult, loud] of [[1, 0.16], [2.76, 0.035]]) {
+        const o = this.ctx.createOscillator()
+        const g = this.ctx.createGain()
+        o.frequency.value = f * mult
+        g.gain.setValueAtTime(0, t + i * 0.09)
+        g.gain.linearRampToValueAtTime(loud, t + i * 0.09 + 0.006)
+        g.gain.exponentialRampToValueAtTime(0.0005, t + i * 0.09 + 1.1 / mult)
+        o.connect(g).connect(this.bed)
+        o.start(t + i * 0.09)
+        o.stop(t + i * 0.09 + 1.2)
+      }
+    })
+  }
+
+  update(surf: SurfPhysics, score: number) {
     const { ctx } = this
     const t = ctx.currentTime
     const w = surf.wave
@@ -141,29 +216,10 @@ export class Sound {
     }
     // The world goes quiet as the wave lifts you, then opens up as you stand.
     this.filter.frequency.setTargetAtTime(under ? 320 : lifted ? 420 : surf.inBarrel ? 1500 : 16000, t, under ? 0.05 : lifted ? 0.08 : 0.15)
-    this.music.gain.setTargetAtTime(riding ? 0.07 : 0, t, riding ? 0.4 : 0.4)
-
-    if (!riding) {
-      this.nextNote = t
-      this.step = 0
-    }
-    while (riding && this.nextNote < t + 0.1) {
-      this.note(NOTES[PATTERN[this.step % 16]], 0.22, 'triangle', 0.7)
-      if (this.step % 4 === 0) this.note(this.step % 32 < 16 ? 55 : 43.65, 0.4, 'triangle', 0.8)
-      this.step++
-      this.nextNote += 0.125
-    }
-  }
-
-  private note(freq: number, len: number, type: OscillatorType, vol: number) {
-    const o = this.ctx.createOscillator()
-    const g = this.ctx.createGain()
-    o.type = type
-    o.frequency.value = freq
-    g.gain.setValueAtTime(vol, this.nextNote)
-    g.gain.exponentialRampToValueAtTime(0.001, this.nextNote + len)
-    o.connect(g).connect(this.music)
-    o.start(this.nextNote)
-    o.stop(this.nextNote + len)
+    // The band comes in from the top as he stands, and plays up as the wave gets better.
+    if (riding && !this.rode) this.loops.riding?.start(0)
+    this.rode = riding
+    this.level('riding', riding ? 0.34 + 0.03 * score : 0, riding ? 0.12 : 0.7)
+    this.level('waiting', riding || under ? 0 : lifted ? 0.09 : 0.26, riding ? 0.2 : 1.6)
   }
 }
