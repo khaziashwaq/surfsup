@@ -61,9 +61,9 @@ dd { margin: 0; }
 @media (pointer: coarse) {
   .keys { display: none; }
   #arms { bottom: 172px; }
-  #result { left: 16px; right: 16px; top: 9vh; bottom: auto; max-width: none; text-align: center; }
+  #result { left: 16px; right: 16px; top: 9vh; bottom: auto; max-width: none; }
   #ride { bottom: 164px; right: 20px; }
-  #kai, #hud:has(#result) #kai { left: 50%; right: auto; margin: 0; transform: translateX(-50%); bottom: 232px; max-width: 84vw; }
+  #kai, #hud:has(#result) #kai { left: 50%; right: auto; margin: 0; transform: translateX(-50%); bottom: 256px; max-width: 84vw; }
   #dare { font-size: 14px; }
   #best { font-size: 14px; }
 }
