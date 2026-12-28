@@ -6,7 +6,8 @@ import { setHud, useGame, useProgress, type Result } from '../core/store'
 import { Sound } from '../audio/Sound'
 import { OceanField } from '../ocean/OceanField'
 import { SurfPhysics, type SurfEvent } from '../surf/SurfPhysics'
-import type { Tumble } from '../surf/Tumble'
+import type { Part } from '../surf/body'
+import { Rider } from '../surf/Rider'
 import { TROPICAL } from '../world/destinations'
 import { hintFor } from './hints'
 
@@ -22,7 +23,7 @@ export class Session {
   readonly sea = new OceanField(this.place.swells, this.place.surf)
   readonly surf = new SurfPhysics(this.sea, this.place)
   readonly follow = new FollowCamera()
-  tumble!: Tumble
+  rider = new Rider(this.sea)
   playing = false
   /** Real seconds, for the camera and ripples. */
   time = 0
@@ -51,11 +52,9 @@ export class Session {
     Object.assign(globalThis, { game: this }) // handy in the console, and for browser checks
   }
 
-  /** Loads the rigid-body engine, which is large, in a file of its own. */
-  async prepare() {
-    const { Tumble } = await import('../surf/Tumble')
-    this.tumble = this.surf.loose = await Tumble.load(this.sea)
-    this.tumble.rehearse(this.surf)
+  /** Gives the simulation the body of whoever is being drawn. */
+  embody(body: Part[]) {
+    this.rider = this.surf.loose = new Rider(this.sea, body)
   }
 
   on(l: (e: SurfEvent) => void) {
@@ -64,7 +63,7 @@ export class Session {
   }
 
   start() {
-    if (this.playing || !this.tumble) return
+    if (this.playing) return
     this.playing = true
     this.sound = new Sound()
     this.sound.resume()
@@ -111,8 +110,8 @@ export class Session {
     this.slow = lerp(this.slow, lifted ? 0.45 : 1, damp(lifted ? 10 : 6, this.real))
     this.dt = this.real * this.slow
 
-    const { splashes } = this.tumble ?? {}
-    if (splashes) splashes.length = 0
+    const { splashes } = this.rider
+    splashes.length = 0
     const steps = Math.max(1, Math.round(this.dt / STEP))
     const step = this.dt / steps
     for (let i = 0; i < steps; i++) {
@@ -128,7 +127,7 @@ export class Session {
     if (!this.playing) return
     this.sound?.update(surf)
     // The hardest smack of the frame is the one you hear.
-    const smack = Math.max(0, ...(splashes ?? []).map((s) => s.speed * (0.4 + 6 * s.size)))
+    const smack = Math.max(0, ...splashes.map((s) => s.speed * (0.4 + 6 * s.size)))
     if (smack > 1.5 && this.time > this.smacked) {
       this.smacked = this.time + 0.09
       this.sound?.slap(clamp(smack / 7, 0.15, 1))

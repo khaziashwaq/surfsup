@@ -34,14 +34,14 @@ export function mix<T>(a: T, b: T, t: number): T {
   return out as T
 }
 
-/** How quickly each part answers, and how much it overshoots: hips lead, chest follows, hands trail. */
+/** How quickly he changes his mind about each part. These are intentions, so none overshoot: his real weight sees to that. */
 const FEEL: Record<string, [number, number]> = {
-  hips: [1.15, 0.85], hipFront: [1.1, 0.9], hipUp: [1.1, 0.85], chestFront: [0.95, 0.75], chestUp: [0.95, 0.75], look: [1.3, 1],
-  handL: [0.8, 0.62], handR: [0.72, 0.58], footL: [2.2, 1], footR: [2.2, 1], smile: [0.5, 1],
+  hips: [1.5, 1], hipFront: [1.5, 1], hipUp: [1.5, 1], chestFront: [1.4, 1], chestUp: [1.4, 1], look: [1.7, 1],
+  handL: [1.3, 1], handR: [1.25, 1], footL: [2.2, 1], footR: [2.2, 1], smile: [0.5, 1],
 }
 type Moving = number | Moving[] | { [k: string]: Moving }
 
-/** Moves a pose towards its target on springs, so the body carries weight instead of sliding between shapes. */
+/** Eases one intention into the next. */
 export class Springs {
   private v: Moving | undefined
   step(pose: Pose, target: Pose, dt: number, rate: number): Pose {
@@ -96,6 +96,21 @@ function align(dir: THREE.Vector3, hint: THREE.Vector3, dir2: THREE.Vector3, hin
 
 const UP = new THREE.Vector3(0, 1, 0)
 const FRONT = new THREE.Vector3(0, 0, 1)
+
+/** How firmly each hand and foot has hold of something. */
+export type Held = Record<'Left' | 'Right' | 'LeftFoot' | 'RightFoot', number>
+/** How far a foot folds up towards the shin with weight on it, in radians. */
+const ANKLE = 0.55
+/** How far an upper arm rolls about its own length, either way. */
+const ROLL = 0.75
+/** How far behind his chest a hand goes, as a share of the arm's reach. */
+const BEHIND = 0.42
+/** How far the foot is turned from the shin about the ankle's own hinge, as the two parts of a half angle. */
+const sagittal = (shin: THREE.Quaternion, foot: THREE.Quaternion): [number, number] => {
+  const q = shin.clone().invert().multiply(foot)
+  return q.w < 0 ? [-q.x, -q.w] : [q.x, q.w]
+}
+
 
 export class Rig {
   private rest: Record<string, THREE.Vector3> = {}
@@ -195,16 +210,28 @@ export class Rig {
     const cos = THREE.MathUtils.clamp((a * a + dist * dist - b * b) / (2 * a * dist), -1, 1)
     const joint = this.swing(from, from.clone().addScaledVector(dir, a * cos).addScaledVector(side, a * Math.sqrt(1 - cos * cos)), thick)
     const tip = from.clone().addScaledVector(dir, dist)
-    this.place(upper, align(d1, restPole, joint.clone().sub(from), side))
+    // Both bones turn about the same hinge, however far the joint is folded.
+    const hinge = dir.clone().cross(side)
+    const facing = (along: THREE.Vector3) => hinge.clone().cross(along)
+    const thigh = joint.clone().sub(from)
+    this.place(upper, align(d1, restPole, thigh, facing(thigh)))
     // Aim from where the joint really is, at somewhere the end is really free to be.
     const knee = this.pos[lower]
-    this.place(lower, align(d2, restPole, tip.sub(joint), side))
+    const shin = tip.sub(joint)
+    this.place(lower, align(d2, restPole, shin, facing(shin)))
     const end2 = d2.clone().applyQuaternion(this.rot[lower]).add(knee)
     const free = this.swing(knee, end2.clone(), endThick)
     if (free.distanceToSquared(end2) > 1e-8) this.rot[lower].premultiply(new THREE.Quaternion().setFromUnitVectors(end2.sub(knee).normalize(), free.sub(knee).normalize()))
   }
 
+  /** Works a pose out, and draws it. */
   apply(pose: Pose) {
+    this.solve(pose)
+    this.write()
+  }
+
+  /** Which way every bone would face in a pose, and where every joint would be. */
+  solve(pose: Pose) {
     const { rot, pos } = this
     pos.Hips.set(...pose.hips)
     const hips = align(UP, FRONT, v(pose.hipUp), v(pose.hipFront))
@@ -231,7 +258,32 @@ export class Rig {
       const restReach = this.rest[`${s}Arm`].clone().sub(this.rest[`${s}Shoulder`]).normalize().applyQuaternion(chest)
       const lift = new THREE.Quaternion().setFromUnitVectors(restReach, reach)
       this.place(`${s}Shoulder`, new THREE.Quaternion().slerp(lift, 0.2).multiply(chest))
-      this.limb(`${s}Arm`, `${s}ForeArm`, `${s}Hand`, target, v(h.elbow), new THREE.Vector3(0, 0, -1), 0.045, 0.032)
+      {
+        // Nor does an arm go far behind the chest.
+        const from = pos[`${s}Shoulder`].clone().add(this.rest[`${s}Arm`].clone().sub(this.rest[`${s}Shoulder`]).applyQuaternion(rot[`${s}Shoulder`]))
+        const d = target.clone().sub(from)
+        const long = d.length()
+        const back = v(pose.chestFront)
+        const up = v(pose.chestUp).normalize()
+        back.addScaledVector(up, -back.dot(up)).normalize()
+        const over = -d.dot(back) - BEHIND * long
+        if (over > 0) {
+          const flat = d.clone().addScaledVector(back, -d.dot(back)).setLength(long * Math.sqrt(1 - BEHIND * BEHIND))
+          target.copy(from).add(flat).addScaledVector(back, -BEHIND * long)
+        }
+      }
+      const elbow = v(h.elbow)
+      for (let i = 0; i < 3; i++) {
+        this.limb(`${s}Arm`, `${s}ForeArm`, `${s}Hand`, target, elbow, new THREE.Vector3(0, 0, -1), 0.045, 0.032)
+        // An upper arm only rolls so far in its socket. Past that the elbow has to point somewhere easier.
+        const rest = this.rest[`${s}ForeArm`].clone().sub(this.rest[`${s}Arm`]).normalize()
+        const q = chest.clone().invert().multiply(rot[`${s}Arm`])
+        const roll = 2 * Math.atan2(q.x * rest.x + q.y * rest.y + q.z * rest.z, q.w)
+        const over = Math.atan2(Math.sin(roll), Math.cos(roll))
+        const excess = over - Math.max(-ROLL, Math.min(ROLL, over))
+        if (Math.abs(excess) < 0.03) break
+        elbow.applyAxisAngle(target.clone().sub(pos[`${s}Arm`]).normalize(), -excess)
+      }
 
       const rest = this.hand[s]
       // Fingers lie along the deck rather than poke through it.
@@ -243,18 +295,33 @@ export class Rig {
       const rel = hand.clone().multiply(fore.clone().invert())
       const twist = 2 * Math.atan2(rel.x * axis.x + rel.y * axis.y + rel.z * axis.z, rel.w)
       const wrapped = Math.atan2(Math.sin(twist), Math.cos(twist))
+      this.plain[s].copy(fore)
       fore.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, wrapped * 0.5))
       this.place(`${s}Hand`, hand)
       this.fingers(s, h.curl)
 
-      this.limb(`${s}UpLeg`, `${s}Leg`, `${s}Foot`, this.clear(v(f.pos), 0.07), v(f.knee), FRONT, 0.1, 0.07)
-      this.place(`${s}Foot`, this.rot[`${s}Leg`]) // finds out where the ankle is now
-      const foot = this.level(align(UP, FRONT, v(f.sole), v(f.toes)), pos[`${s}Foot`], this.sole, 0.02)
+      const ankle = this.clear(v(f.pos), 0.07)
+      const want = align(UP, FRONT, v(f.sole), v(f.toes))
+      const foot = want.clone()
+      const ball = this.rest[`${s}ToeBase`].clone().sub(this.rest[`${s}Foot`])
+      for (let i = 0; i < 3; i++) {
+        this.limb(`${s}UpLeg`, `${s}Leg`, `${s}Foot`, ankle, v(f.knee), FRONT, 0.1, 0.07)
+        // An ankle folds only so far. After that the heel comes up and he is on the ball of his foot.
+        const fold = 2 * Math.atan2(...sagittal(rot[`${s}Leg`], foot))
+        if (fold > -ANKLE) break
+        const up = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.min(-ANKLE - fold, 0.9))
+        const on = ankle.clone().add(ball.clone().applyQuaternion(foot))
+        foot.multiply(up)
+        ankle.copy(on).sub(ball.clone().applyQuaternion(foot))
+      }
+      this.place(`${s}Foot`, rot[`${s}Leg`]) // finds out where the ankle is now
+      if (foot.angleTo(want) < 0.01) foot.copy(this.level(foot, pos[`${s}Foot`], this.sole, 0.02))
       this.place(`${s}Foot`, foot)
       this.place(`${s}ToeBase`, foot)
     }
-    this.write()
   }
+  /** Forearms before the wrist's twist is shared with them. */
+  readonly plain: Record<string, THREE.Quaternion> = { Left: new THREE.Quaternion(), Right: new THREE.Quaternion() }
 
   private fingers(s: string, curl: readonly number[]) {
     FINGERS.forEach((name, i) => {
@@ -267,14 +334,16 @@ export class Rig {
     })
   }
 
-  /** Follows a real body instead of a pose: hips at the root, and which way each part of it faces. */
-  drive(turns: (bone: string) => { x: number; y: number; z: number; w: number }) {
-    const q = (bone: string) => {
-      const t = turns(bone)
-      return new THREE.Quaternion(t.x, t.y, t.z, t.w)
-    }
-    this.letGo = 0
-    this.pos.Hips.set(0, 0, 0)
+  /** Draws his real body: where its hips are, and which way each part of it faces. Bones it has no part for share the bend. */
+  drive(hips: THREE.Vector3, turns: (bone: string) => THREE.Quaternion, curls: { Left: readonly number[]; Right: readonly number[] }, held: Held) {
+    this.follow(hips, turns, held)
+    for (const s of ['Left', 'Right'] as const) this.fingers(s, curls[s])
+    this.write()
+  }
+
+  private follow(hips: THREE.Vector3, turns: (bone: string) => THREE.Quaternion, held: Held) {
+    const q = turns
+    this.pos.Hips.copy(hips)
     this.rot.Hips.copy(q('Hips'))
     const waist = q('Spine')
     const chest = q('Spine2')
@@ -284,32 +353,62 @@ export class Rig {
     this.place('Spine2', chest)
     this.place('Neck', chest.clone().slerp(head, 0.45))
     this.place('Head', head)
-    for (const s of ['Left', 'Right']) {
+    for (const s of ['Left', 'Right'] as const) {
+      const arm = q(`${s}Arm`)
+      const fore = q(`${s}ForeArm`)
+      const hand = q(`${s}Hand`)
+      // Shoulder blades swing with the arm, except when the hand has hold of something.
       this.place(`${s}Shoulder`, chest)
-      for (const b of ['Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot']) this.place(s + b, q(s + b))
-      this.place(`${s}ToeBase`, this.rot[`${s}Foot`])
-      this.fingers(s, [0.25, 0.22, 0.28, 0.34, 0.38])
+      const at = (b: string) => this.rest[s + b]
+      const was = at('Arm').clone().sub(at('Shoulder')).normalize().applyQuaternion(chest)
+      const reach = at('ForeArm').clone().sub(at('Arm')).normalize().applyQuaternion(arm)
+      this.rot[`${s}Shoulder`].premultiply(new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(was, reach), 0.2 * (1 - held[s])))
+      this.place(`${s}Arm`, arm)
+      // The twist of the wrist runs up the forearm, as it does in a real one.
+      const axis = at('Hand').clone().sub(at('ForeArm')).normalize().applyQuaternion(fore)
+      const rel = hand.clone().multiply(fore.clone().invert())
+      const twist = 2 * Math.atan2(rel.x * axis.x + rel.y * axis.y + rel.z * axis.z, rel.w)
+      this.place(`${s}ForeArm`, fore.clone().premultiply(new THREE.Quaternion().setFromAxisAngle(axis, Math.atan2(Math.sin(twist), Math.cos(twist)) * 0.5)))
+      this.place(`${s}Hand`, hand)
+      for (const b of ['UpLeg', 'Leg', 'Foot']) this.place(s + b, q(s + b))
+      // Toes stay flat under a lifted heel.
+      const foot = this.rot[`${s}Foot`]
+      const down = Math.asin(Math.max(-1, Math.min(1, -FRONT.clone().applyQuaternion(foot).y)))
+      const bend = held[`${s}Foot`] * Math.max(0, Math.min(down, 0.9))
+      this.place(`${s}ToeBase`, foot.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -bend)))
     }
-    this.write()
-    this.held = Object.fromEntries(Object.entries(this.bones).map(([n, b]) => [n, b.quaternion.clone()]))
-    this.letGo = 1
   }
-  private held: Record<string, THREE.Quaternion> = {}
-  /** 1 just after a fall, when he is still as the water left him, down to 0 when he holds himself again. */
-  letGo = 0
+
+  /** How his real body is holding itself, put as a pose, so that whatever he does next can start from there. */
+  read(hips: THREE.Vector3, turns: (bone: string) => THREE.Quaternion): Pose {
+    this.follow(hips, turns, { Left: 1, Right: 1, LeftFoot: 0, RightFoot: 0 })
+    const { pos, rot } = this
+    const to = (d: THREE.Vector3, b: string) => d.clone().applyQuaternion(rot[b]).toArray() as V3
+    const pole = (a: string, b: string, c: string, or: V3): V3 => {
+      const side = pos[b].clone().addScaledVector(pos[a].clone().add(pos[c]), -0.5)
+      return side.length() > 0.03 ? (side.normalize().toArray() as V3) : or
+    }
+    const hand = (s: 'Left' | 'Right'): Hand => ({
+      pos: pos[`${s}Hand`].toArray() as V3, elbow: pole(`${s}Arm`, `${s}ForeArm`, `${s}Hand`, to(new THREE.Vector3(0, 0, -1), 'Spine2')),
+      fingers: to(this.hand[s].fingers, `${s}Hand`), palm: to(this.hand[s].palm, `${s}Hand`), curl: [0.25, 0.22, 0.28, 0.34, 0.38],
+    })
+    const foot = (s: 'Left' | 'Right'): Foot => ({ pos: pos[`${s}Foot`].toArray() as V3, knee: pole(`${s}UpLeg`, `${s}Leg`, `${s}Foot`, to(FRONT, 'Hips')), toes: to(FRONT, `${s}Foot`), sole: to(UP, `${s}Foot`) })
+    return {
+      hips: pos.Hips.toArray() as V3, hipFront: to(FRONT, 'Hips'), hipUp: to(UP, 'Hips'), chestFront: to(FRONT, 'Spine2'), chestUp: to(UP, 'Spine2'), look: to(FRONT, 'Head'),
+      handL: hand('Left'), handR: hand('Right'), footL: foot('Left'), footR: foot('Right'), smile: 0,
+    }
+  }
 
   private write() {
     const { rot, pos } = this
-    const own = 1 - this.letGo * this.letGo * (3 - 2 * this.letGo)
     for (const name in this.bones) {
       const p = this.parent[name]
       const bone = this.bones[name]
       if (p) bone.quaternion.copy(rot[p]).invert().multiply(rot[name])
       else {
         bone.quaternion.copy(rot[name])
-        bone.position.copy(pos[name]).multiplyScalar(this.letGo > 0 ? own : 1)
+        bone.position.copy(pos[name])
       }
-      if (this.letGo > 0 && this.held[name]) bone.quaternion.slerpQuaternions(this.held[name], bone.quaternion.clone(), own)
     }
   }
 }

@@ -27,13 +27,13 @@ Arrow keys work too, and phones get buttons.
 
 ## How it fits together
 
-React and React Three Fiber host the game, Zustand carries what the interface shows, Rapier throws people off boards.
+React and React Three Fiber host the game, and Zustand carries what the interface shows.
 
 | Folder | What it does |
 |---|---|
 | `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU |
-| `src/surf` | `SurfPhysics` moves the board; `Tumble` is the wipeout: a body of sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles, thrown about by the sea |
-| `src/character` | The surfer: rig, poses, hair, board, leash |
+| `src/surf` | `SurfPhysics` moves the board. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
+| `src/character` | The surfer: `Moves` decides what he is trying to do and `Rider` lets his body try; then rig, poses, hair, board, leash |
 | `src/camera` | Follow camera, mouse look, title shot |
 | `src/world` | Sky, sun, land, and `destinations.ts`, which describes each surf spot |
 | `src/fx`, `src/audio`, `src/ui` | Spray and film look, sound, interface |

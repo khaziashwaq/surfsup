@@ -18,7 +18,7 @@ export function hintFor(surf: SurfPhysics, rides: number): { hint: string; urgen
     if (surf.ride.time < 2.5 && learning) return say(`Turn along the wave: ${(w?.side ?? 1) > 0 ? key.left : key.right}`)
     return say('')
   }
-  if (mode === 'done' || mode === 'wipeout') return say('')
+  if (mode === 'done' || mode === 'wipeout' || mode === 'climb') return say('')
   if (surf.caught) return say(`${key.pop}!`, true)
 
   if (mode === 'wade') return say(facing < -0.2 ? `Hold ${key.paddle} to wade back out` : `${press} ${key.turn} to face the sea`)

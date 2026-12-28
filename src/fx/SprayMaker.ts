@@ -1,6 +1,6 @@
 import type * as THREE from 'three'
 import type { SurfEvent, SurfPhysics } from '../surf/SurfPhysics'
-import type { Tumble } from '../surf/Tumble'
+import type { Rider } from '../surf/Rider'
 import { Bubbles } from './Bubbles'
 import { Spray } from './Spray'
 
@@ -22,12 +22,12 @@ export class SprayMaker {
     if (e.type === 'dive') for (let i = 0; i < 70; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.5, 0.9, surf.vz * 0.5, 0.8)
   }
 
-  update(dt: number, time: number, surf: SurfPhysics, tumble: Tumble, below: boolean) {
+  update(dt: number, time: number, surf: SurfPhysics, rider: Rider, below: boolean) {
     if (surf.mode === 'stand') this.rail(dt, surf)
-    else if (surf.mode === 'wipeout') this.thrash(dt, surf, tumble)
+    else if (surf.mode === 'wipeout') this.thrash(dt, surf, rider)
     else this.debt = 0
     this.spray.update(dt)
-    this.bubbles.update(dt, time, surf, tumble, below)
+    this.bubbles.update(dt, time, surf, rider, below)
   }
 
   private rail(dt: number, surf: SurfPhysics) {
@@ -50,9 +50,9 @@ export class SprayMaker {
   }
 
   /** Whatever breaks the surface while he is rolled about kicks up water. */
-  private thrash(dt: number, surf: SurfPhysics, tumble: Tumble) {
+  private thrash(dt: number, surf: SurfPhysics, rider: Rider) {
     // Each part that slaps down throws up a crown of its own, as big as it is and as hard as it hit.
-    for (const s of tumble.splashes) {
+    for (const s of rider.splashes) {
       const n = Math.min(260, s.speed * s.speed * s.size * 95)
       const top = surf.sea.height(s.x, s.z)
       for (let i = 0; i < n; i++) {
@@ -63,7 +63,7 @@ export class SprayMaker {
     }
     this.debt = Math.min(this.debt + dt * 130 * surf.sea.turbulence(surf.x, surf.z), 40)
     for (; this.debt > 1; this.debt--) {
-      const { at } = Math.random() < 0.5 ? tumble.rider : tumble.board
+      const { at } = Math.random() < 0.5 ? rider.hips : rider.board
       const top = surf.sea.height(at.x, at.z)
       if (Math.abs(top - at.y) < 0.6) this.spray.emit(at.x, top + 0.05, at.z, 0, 1.8, 2, 1.5)
     }

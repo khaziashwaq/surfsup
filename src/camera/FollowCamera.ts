@@ -39,6 +39,10 @@ export class FollowCamera {
     this.look.copy(s.look)
   }
 
+  private was: SurfPhysics['mode'] = 'sit'
+  private from = new THREE.Vector3()
+  private gap = new THREE.Vector3()
+
   private frame(surf: SurfPhysics, time: number, portrait: number): Shot {
     const { shot, side } = this
     const { mode, wave } = surf
@@ -81,6 +85,11 @@ export class FollowCamera {
       shot.offset.set(-side * lerp(3.4, 1.5, held), 2.1, lerp(4.6, 2.3, held))
       shot.look.set(0, 0.2, 0)
       shot.rate = lerp(1.8, 5, held)
+    } else if (mode === 'climb') {
+      shot.offset.set(-side * 2.3, 1.15, 3.1)
+      shot.look.set(0, 0.1, 0)
+      shot.rate = 2.6
+      shot.fov = 48
     } else if (surf.dive > 0) {
       // Under with him, behind his shoulder, looking up at the wave going over against the light.
       // On an upright screen, more squarely behind him, so he stays in the picture.
@@ -106,6 +115,13 @@ export class FollowCamera {
 
   update(camera: THREE.PerspectiveCamera, dt: number, time: number, surf: SurfPhysics, mouse: { x: number; y: number; zoom: number }) {
     const { mode, wave } = surf
+    // After a fall it follows the board again and not him, but slides from one to the other.
+    if (this.was === 'wipeout' && mode !== 'wipeout') this.gap.add(new THREE.Vector3(this.from.x - surf.x, 0, this.from.z - surf.z)).clampLength(0, 3)
+    this.was = mode
+    this.from.set(surf.x, 0, surf.z)
+    this.gap.multiplyScalar(1 - damp(2.2, dt))
+    const x = surf.x + this.gap.x
+    const z = surf.z + this.gap.z
     if (wave && mode === 'prone' && !surf.caught) this.side = wave.side
     if (mode === 'stand' && Math.abs(surf.vx) > 2.5) this.side = surf.vx > 0 ? 1 : -1
     // The barrel shot waits a moment, so brushing past the lip does not swing the camera.
@@ -132,7 +148,7 @@ export class FollowCamera {
     const reach = this.reach * this.zoom * Math.cos(this.pitch * 0.8) * (1 + portrait * 0.25)
     const p = camera.position
     this.y = lerp(this.y, surf.y + (mode === 'wipeout' ? 0 : surf.under), damp(mode === 'wipeout' ? 4 : 9, dt))
-    p.set(surf.x + Math.sin(a) * reach, this.y + this.rise * this.zoom + Math.sin(this.pitch) * this.reach * this.zoom, surf.z + Math.cos(a) * reach)
+    p.set(x + Math.sin(a) * reach, this.y + this.rise * this.zoom + Math.sin(this.pitch) * this.reach * this.zoom, z + Math.cos(a) * reach)
     // Dry unless he goes under, and then only for as long as he does.
     const down = mode === 'wipeout' ? surf.under > 0.75 && surf.modeTime > 0.2 : surf.under > 0.18
     this.sink = lerp(this.sink, down ? 1 : 0, damp(down ? 8 : 6, dt))
@@ -155,7 +171,7 @@ export class FollowCamera {
     // Looked away with the mouse, he stays in the middle of the picture.
     const away = Math.min(1, (Math.abs(this.yaw) + Math.abs(this.pitch)) / 0.7)
     camera.lookAt(
-      surf.x + lerp(this.look.x, 0, away), this.y + lerp(lerp(this.look.y, 0.7, away), lerp(this.look.y, 0.2, away) + (mode === 'wipeout' ? 0.1 : 0.55) - surf.under, this.sink), surf.z + lerp(this.look.z, 0, away),
+      x + lerp(this.look.x, 0, away), this.y + lerp(lerp(this.look.y, 0.7, away), lerp(this.look.y, 0.2, away) + (mode === 'wipeout' ? 0.1 : 0.55) - surf.under, this.sink), z + lerp(this.look.z, 0, away),
     )
     // Lean into turns, more when following than when watching.
     this.roll = lerp(this.roll, mode === 'stand' ? surf.turn * (this.view === 'follow' && this.barrel < 0.25 ? 0.13 : 0.06) : 0, damp(5, dt))

@@ -1,4 +1,4 @@
-import { mix, type Hand, type Pose, type V3 } from './rig'
+import { mix, type Foot, type Hand, type Pose, type V3 } from './rig.ts'
 
 const FLAT: Hand['curl'] = [0.1, 0.05, 0.05, 0.05, 0.05]
 const LOOSE: Hand['curl'] = [0.2, 0.22, 0.28, 0.32, 0.36]
@@ -24,32 +24,42 @@ export const PRONE: Pose = {
   smile: 0,
 }
 
-// Hands planted, chest up, hips lifting.
+// Hands planted under his ribs, arms straightening, toes dug into the tail.
 export const PUSH: Pose = {
   ...PRONE,
-  hips: [0, 0.42, -0.36], hipFront: [0, -1, 0.35], hipUp: [0, 0.3, 1],
-  chestFront: [0, -0.8, 0.8], chestUp: [0, 0.75, 0.8],
-  handL: { pos: [0.23, 0.14, 0.12], elbow: [0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
-  handR: { pos: [-0.23, 0.14, 0.12], elbow: [-0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
-  footL: { pos: [0.1, 0.2, -1.25], knee: [0, -1, 0.4], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
-  footR: { pos: [-0.1, 0.2, -1.25], knee: [0, -1, 0.4], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
+  hips: [0, 0.4, -0.34], hipFront: [0, -1, 0.3], hipUp: [0, 0.28, 1],
+  chestFront: [0, -0.85, 0.7], chestUp: [0, 0.65, 0.85],
+  handL: { pos: [0.23, 0.13, 0.12], elbow: [0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
+  handR: { pos: [-0.23, 0.13, 0.12], elbow: [-0.5, 0.2, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
+  footL: { pos: [0.1, 0.2, -1.17], knee: [0, -1, 0.15], toes: [0, -1, -0.15], sole: [0, -0.15, 1] },
+  footR: { pos: [-0.1, 0.2, -1.17], knee: [0, -1, 0.15], toes: [0, -1, -0.15], sole: [0, -0.15, 1] },
 }
 
 /** Duck diving: arms locked, one foot driving the tail down, the other leg trailing up behind. */
 export const DIVE: Pose = {
   ...PUSH,
-  hips: [0, 0.44, -0.36],
+  hips: [0, 0.44, -0.36], hipFront: [0, -1, 0.35], hipUp: [0, 0.3, 1], chestFront: [0, -0.8, 0.8], chestUp: [0, 0.75, 0.8],
+  footR: { pos: [-0.1, 0.2, -1.25], knee: [0, -1, 0.15], toes: [0, -0.8, -0.5], sole: [0, -0.5, 0.8] },
   footL: { pos: [0.13, 0.66, -1.2], knee: [0.15, -1, 0.3], toes: [0, 0.1, -1], sole: [0, -1, 0.1] },
 }
 
-// Front foot sweeps through between the hands.
+// Hips up, front knee driving to his chest, that foot on its way through. The back foot and both hands still carry him.
+export const SNAP: Pose = {
+  ...PUSH,
+  hips: [0.05, 0.6, -0.36], hipFront: [-0.2, -1, 0.35], hipUp: [0, 0.3, 1],
+  chestFront: [-0.1, -0.95, 0.55], chestUp: [0, 0.42, 1],
+  footL: { pos: [0.09, 0.27, -0.3], knee: [0.25, 0.1, 1], toes: [-0.25, -0.35, 1], sole: [0, 1, 0.35] },
+  footR: { pos: [0, 0.2, -0.86], knee: [-0.3, -0.9, 0.5], toes: [-0.25, -0.9, 0.25], sole: [0.1, 0.25, 0.9] },
+}
+
+// Low over both feet, hands just leaving the deck, eyes already down the line.
 export const TUCK: Pose = {
-  hips: [0.1, 0.55, -0.26], hipFront: [-0.5, -0.7, 0.6], hipUp: [-0.1, 0.75, 0.8],
-  chestFront: [-0.35, -0.75, 0.7], chestUp: [-0.1, 0.7, 0.75], look: [0, 0, 1],
-  handL: { pos: [0.24, 0.16, 0.26], elbow: [0.6, 0.3, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
-  handR: { pos: [-0.24, 0.16, 0.18], elbow: [-0.6, 0.3, -1], fingers: [0, 0, 1], palm: [0, -1, 0], curl: FLAT },
-  footL: { pos: [0.05, 0.17, 0.3], knee: [-0.1, 1, 0.8], toes: [-0.6, 0, 0.8], sole: [0, 1, 0] },
-  footR: { pos: [0.02, 0.19, -0.62], knee: [-0.4, -0.3, 0.8], toes: [-0.6, -0.3, 0.5], sole: [0.3, 0.8, 0.5] },
+  hips: [0.12, 0.46, -0.16], hipFront: [-0.75, -0.3, 0.6], hipUp: [-0.25, 0.9, 0.35],
+  chestFront: [-0.55, -0.6, 0.75], chestUp: [-0.35, 0.85, 0.5], look: [0, 0, 1],
+  handL: { pos: [-0.02, 0.36, 0.58], elbow: [0.6, 0.2, -0.8], fingers: [-0.2, -0.3, 1], palm: [0, -1, -0.3], curl: LOOSE },
+  handR: { pos: [-0.36, 0.36, 0.1], elbow: [-0.2, 0.5, -1], fingers: [-0.4, -0.4, 0.8], palm: [0, -1, -0.2], curl: LOOSE },
+  footL: { pos: [0.06, 0.16, 0.36], knee: [-0.6, 0.4, 0.8], toes: [-0.7, 0, 0.7], sole: [0, 1, 0] },
+  footR: { pos: [0.07, 0.16, -0.48], knee: [-0.9, 0.2, 0.5], toes: [-0.9, 0, 0.3], sole: [0, 1, 0] },
   smile: 0,
 }
 
@@ -62,6 +72,39 @@ export const RIDE: Pose = {
   footL: { pos: [0.06, 0.16, 0.4], knee: [-0.75, 0.2, 0.7], toes: [-0.8, 0, 0.6], sole: [0, 1, 0] },
   footR: { pos: [0.09, 0.16, -0.46], knee: [-1, 0.2, 0.25], toes: [-1, 0, 0.05], sole: [0, 1, 0] },
   smile: 0.2,
+}
+
+/** Between lying and sitting: weight on his hands, legs swinging down either side. */
+export const STRADDLE: Pose = {
+  ...SIT,
+  hips: [0, 0.27, -0.34], hipFront: [0, -0.75, 0.7], hipUp: [0, 0.65, 0.75],
+  chestFront: [0, -0.7, 0.8], chestUp: [0, 0.8, 0.7],
+  handL: { ...PUSH.handL, pos: [0.2, 0.14, 0.16] }, handR: { ...PUSH.handR, pos: [-0.2, 0.14, 0.16] },
+  footL: { pos: [0.45, 0.0, -0.75], knee: [0.9, -0.4, 0.5], toes: [0.3, -0.6, -0.6], sole: [0, -0.4, 0.8] },
+  footR: { pos: [-0.45, 0.0, -0.75], knee: [-0.9, -0.4, 0.5], toes: [-0.3, -0.6, -0.6], sole: [0, -0.4, 0.8] },
+}
+
+/** Getting back on, from the water on side `s` of the board (+1 is its left): arms over it, then a kick and a pull. */
+export function hang(s: 1 | -1, kick: number): Pose {
+  // He faces the board, so which hand is nearer the nose depends on the side.
+  const hand = (k: 1 | -1): Hand => ({ pos: [s * 0.06, 0.13, 0.06 + s * k * 0.2], elbow: [s, 0.35, s * k * 0.5], fingers: [-s, 0, 0.25], palm: [0, -1, 0], curl: FLAT })
+  const foot = (k: 1 | -1): Foot => ({ pos: [s * 0.68, -1.22 + kick * k * 0.06, -0.12 + s * k * 0.1 + kick * k * 0.16], knee: [-s, 0.1, 0], toes: [-s * 0.3, -1, -0.2], sole: [s * -0.8, 0.5, 0] })
+  return {
+    hips: [s * 0.54, -0.42, 0], hipFront: [-s, 0, 0.15], hipUp: [-s * 0.12, 1, 0.05],
+    chestFront: [-s, -0.1, 0.25], chestUp: [-s * 0.3, 1, 0.08], look: [-s * 0.5, 0.05, 1],
+    handL: hand(1), handR: hand(-1), footL: foot(1), footR: foot(-1), smile: 0,
+  }
+}
+export function haul(s: 1 | -1, kick: number): Pose {
+  const left = s > 0
+  const near: Hand = { pos: [s * 0.2, 0.13, 0.02], elbow: [s, 0.6, -0.6], fingers: [-s * 0.4, 0, 1], palm: [0, -1, 0], curl: FLAT }
+  const far: Hand = { pos: [-s * 0.18, 0.13, 0.22], elbow: [-s, 0.5, -0.7], fingers: [-s * 0.2, 0, 1], palm: [0, -1, 0], curl: FLAT }
+  const foot = (k: 1 | -1): Foot => ({ pos: [s * 0.74 + k * 0.1, -0.02 + kick * k * 0.12, -1.0], knee: [0, -1, 0.1], toes: [s * 0.3, -0.3, -1], sole: [0, -1, 0.3] })
+  return {
+    hips: [s * 0.3, 0.2, -0.28], hipFront: [-s * 0.15, -1, 0.1], hipUp: [-s * 0.45, 0.2, 0.85],
+    chestFront: [0, -1, 0.45], chestUp: [-s * 0.3, 0.5, 0.9], look: [-s * 0.1, 0.1, 1],
+    handL: left ? near : far, handR: left ? far : near, footL: foot(1), footR: foot(-1), smile: 0,
+  }
 }
 
 export const BARREL: Pose = {
@@ -106,7 +149,7 @@ export function wadePose(bed: number, steps: number, pace: number, float: number
     chestFront: [-roll * 0.14 + 0.05, -lean * 0.8, 1], chestUp: [0.03, 1, lean - breath * 0.01], look: [0, 0.02 - lean * 0.3, 1],
     // The free arm swings, and is held clear of the water when it is deep.
     handL: {
-      pos: [0.33 + 0.12 * deep, y - 0.10 + 0.34 * deep, 0.10 - Math.cos(a) * -0.24 * pace], elbow: [0.6, -0.1, -1],
+      pos: [0.33 + 0.24 * deep, y - 0.10 + 0.26 * deep, 0.12 + 0.06 * deep + Math.cos(a) * 0.22 * pace], elbow: [0.3 + 0.2 * deep, -0.8 * deep, -1],
       fingers: [0.1, -1 + 0.9 * deep, 0.3 + 0.7 * deep], palm: [-1 + 0.8 * deep, -deep, 0], curl: LOOSE,
     },
     handR: mix(

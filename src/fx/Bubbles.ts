@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { SurfEvent, SurfPhysics } from '../surf/SurfPhysics'
-import type { Tumble } from '../surf/Tumble'
+import type { Rider } from '../surf/Rider'
 import { shared } from '../world/light'
 
 const COUNT = 1400
@@ -87,7 +87,7 @@ export class Bubbles {
     if (e.type === 'wipeout') for (let i = 0; i < 900; i++) this.emit(surf.x, surf.y - Math.random() * 1.1, surf.z, surf.vx * 0.3, -1.2, surf.vz * 0.3, 0.8)
   }
 
-  update(dt: number, time: number, surf: SurfPhysics, tumble: Tumble, seen: boolean) {
+  update(dt: number, time: number, surf: SurfPhysics, rider: Rider, seen: boolean) {
     this.clock.value = time
     this.group.visible = seen
     const fx = Math.sin(surf.heading)
@@ -96,7 +96,7 @@ export class Bubbles {
     this.debt = Math.min(this.debt + dt * (surf.under > 0.2 ? (thrown ? 420 : 130) : 0), 80)
     for (; this.debt > 1; this.debt--) {
       if (thrown) {
-        const { at } = Math.random() < 0.6 ? tumble.rider : tumble.board
+        const { at } = Math.random() < 0.6 ? rider.hips : rider.board
         this.emit(at.x, at.y, at.z, 0, 0.1, 0, 0.45)
       } else if (Math.random() < 0.45) this.emit(surf.x + fx * 0.62, surf.y + 0.25, surf.z + fz * 0.62, surf.vx * 0.6, 0.3, surf.vz * 0.6, 0.05) // his breath
       else {

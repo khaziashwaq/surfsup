@@ -12,7 +12,6 @@ declare const __COMMIT__: string
 
 export function App() {
   const [session] = useState(() => new Session())
-  const [ready] = useState(() => session.prepare())
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const phase = useGame((s) => s.phase)
@@ -25,7 +24,7 @@ export function App() {
       >
         <Catch onError={() => setFailed(true)}>
           <Suspense fallback={null}>
-            <Scene session={session} ready={ready} />
+            <Scene session={session} />
             <Meter show={(text) => stats.current && (stats.current.textContent = text)} />
             <Mounted then={() => setLoaded(true)} />
           </Suspense>

@@ -1,23 +1,7 @@
 import * as THREE from 'three'
+import { DECK, LENGTH as L, halfWidth, rocker } from '../surf/hull.ts'
 
-/** An 8 ft soft-top, lofted from real-ish outline, rocker and rail curves. Deck is at y = 0.075 mid-board. */
-export const DECK = 0.075
-const L = 1.22
-const halfWidth = (t: number) => 0.285 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t + 0.04) / 1.04, 2.6)), t > 0 ? 0.62 : 0.42)
-const rocker = (t: number) => (t > 0 ? 0.15 * t ** 3 : 0.045 * t * t)
-
-/** How high the top of the board is at a point on it, and how far out its rail; undefined beyond its edge. */
-export function deckAt(x: number, z: number) {
-  const t = z / L
-  if (Math.abs(t) >= 1) return undefined
-  const w = halfWidth(t) + 0.002
-  const c = Math.abs(x) / w
-  if (c >= 1) return undefined
-  const s = Math.sqrt(1 - c ** (2 / 0.62))
-  const th = 0.04 * Math.sqrt(Math.max(0, 1 - Math.abs(t) ** 5)) + 0.004
-  return { top: s ** 0.8 * th * (1 - 0.18 * c * c) + rocker(t) + DECK - 0.04, rail: w }
-}
-
+/** An 8 ft soft-top, lofted from the outline, rocker and rail in hull.ts. */
 export function makeBoard() {
   const RINGS = 72
   const SIDES = 36

@@ -22,6 +22,7 @@ import { makeNature, type NatureFiles } from '../world/nature'
 import { Sky } from '../world/sky'
 import { landHeight, landReady } from '../world/terrain'
 import { Phase } from './frame'
+import { bodyFor } from '../surf/body'
 import type { Session } from './Session'
 
 type With = { session: Session }
@@ -40,14 +41,13 @@ const GROUND = ['sand.jpg', 'sand-wet.jpg', 'land-light.webp', 'canopy.webp', 'c
 const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb'].map(file)
 
 /** Loads everything first, so that nothing below is ever built twice. */
-export function Scene({ session, ready }: With & { ready: Promise<void> }) {
+export function Scene({ session }: With) {
   const [foam, face, faceRelief, body, pores, suit = null] = useLoader(THREE.TextureLoader, PHOTOS)
   const [sand, wet, light, canopy, tone, cliff, ledges, creeper, trees, tilt, bark] = useLoader(THREE.TextureLoader, GROUND)
   const [rocks, ...wood] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
   const figure = useGLTF(file(HIS + 'surfer.glb'), false, false)
   const data = JSON.parse(useLoader(THREE.FileLoader, file(HIS + 'surfer.json')) as string) as SurferData
   const [works] = useState<Works>({})
-  use(ready)
   use(landReady)
   return (
     <>
@@ -89,8 +89,8 @@ function Camera({ session, works }: With & { works: Works }) {
     if (session.playing) session.follow.update(lens, session.real, session.time, session.surf, mouse)
     else titleShot(lens, session.time, BEACH)
     lens.updateMatrixWorld()
-    const { surf, tumble } = session
-    works.water?.watch((x, z) => session.sea.height(x, z), surf.mode === 'wipeout' ? tumble.rider.at.y + 0.1 : surf.y + 0.45)
+    const { surf, rider } = session
+    works.water?.watch((x, z) => session.sea.height(x, z), surf.mode === 'wipeout' ? rider.hips.at.y + 0.1 : surf.y + 0.45)
   }, Phase.camera)
   return null
 }
@@ -167,7 +167,7 @@ function SurferActor({ session, figure, data, skin, suit }: With & { figure: THR
   const { group, system: surfer } = useSystem((g) => new Surfer(g, figure, data, skin, PERSON, suit, quality.locks))
   const eye = useMemo(() => new THREE.Vector3(), [])
   useEffect(() => {
-    session.tumble.pose = surfer.held
+    session.embody(bodyFor(surfer.rest))
     const quiet = session.input.onPress((p) => p === 'shaka' && surfer.throwShaka(session.time))
     const deaf = session.on((e) => e.type === 'rideEnd' && surfer.throwShaka(session.time + 0.35, 4))
     return () => (quiet(), deaf())
@@ -177,7 +177,7 @@ function SurferActor({ session, figure, data, skin, suit }: With & { figure: THR
     eye.copy(camera.position)
     if (!session.playing) return surfer.stand(session.real, session.time, BEACH, Math.PI + 0.12, eye)
     const had = surfer.strokes
-    surfer.update(session.dt, session.surf, session.tumble, session.time, eye)
+    surfer.update(session.dt, session.surf, session.rider, session.time, eye)
     if (surfer.strokes !== had) session.stroke()
   }, Phase.character)
   return <primitive object={group} />
@@ -187,7 +187,7 @@ function SprayFx({ session }: With) {
   const { group, system: spray } = useSystem((g) => new SprayMaker(g))
   useEffect(() => session.on((e) => spray.event(e, session.surf)), [session, spray])
   useFrame(() => {
-    if (session.playing) spray.update(session.dt, session.time, session.surf, session.tumble, submerged.value > 0)
+    if (session.playing) spray.update(session.dt, session.time, session.surf, session.rider, submerged.value > 0)
   }, Phase.effects)
   return <primitive object={group} />
 }

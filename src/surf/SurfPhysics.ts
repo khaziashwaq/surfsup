@@ -5,7 +5,7 @@ import type { BreakPoint, OceanSampler } from '../ocean/types.ts'
 // It knows the sea only through OceanSampler, so it will ride any ocean that implements that.
 // Heading 0 faces the beach; turning to the rider's left increases it.
 
-export type Mode = 'sit' | 'prone' | 'stand' | 'wipeout' | 'done' | 'wade'
+export type Mode = 'sit' | 'prone' | 'stand' | 'wipeout' | 'climb' | 'done' | 'wade'
 export type SurfInput = {
   paddle: boolean
   steer: number // -1..1, +1 is left
@@ -20,10 +20,13 @@ export type SurfEvent =
   | { type: 'wipeout'; message: string; ride?: Ride }
   | { type: 'rideEnd'; message: string; ride: Ride; made: boolean }
 
-/** Takes over in a wipeout, when rider and board are thrown about as loose bodies. */
+/** The rider's real body. This file decides where the board goes; that decides what becomes of the man on it. */
 export interface LooseBodies {
+  /** One step of being carried along by the board. */
+  carry(from: SurfPhysics, dt: number): void
+  /** He has lost it: from now on nothing leads him and the board but the water. */
   start(from: SurfPhysics): void
-  step(dt: number): { x: number; y: number; z: number; heading: number }
+  step(dt: number): { x: number; y: number; z: number; heading: number; board: { x: number; z: number } }
 }
 
 export type Place = { lineup: { x: number; z: number }; bounds: { x: [number, number]; z: [number, number] } }
@@ -35,7 +38,8 @@ const DIVE_DEPTH = 1.3 // metres, where there is that much water
 const WADE: [number, number] = [0.55, 0.85]
 const WALK = 1.8
 const RIP = 0.75 // m/s: water pushed in by the waves runs back out, and carries a surfer who knows to use it
-const HELD_DOWN = 2.8 // seconds before he is back on the board
+const HELD_DOWN = 3 // seconds before he has hold of his board again
+export const CLIMB_TIME = 2 // and how long he takes to get back on it
 /** Distances across a wave, compared with one two metres high. */
 const scale = (w: BreakPoint) => w.size / 2
 const noRide = (): Ride => ({ time: 0, distance: 0, topSpeed: 0, barrel: 0 })
@@ -137,7 +141,11 @@ export class SurfPhysics {
     this.modeTime += dt
     this.wave = this.sea.breakAt(this.x, this.z)
     this.bottom = this.sea.depth(this.x, this.z)
-    if (this.mode === 'wipeout') return this.stepWipeout(dt)
+    if (this.mode === 'wipeout') {
+      this.stepWipeout(dt)
+      if ((this.mode as Mode) !== 'wipeout') this.loose?.carry(this, dt)
+      return
+    }
 
     if (this.mode === 'done') {
       // Ride over: the board coasts round to point at the beach.
@@ -147,9 +155,11 @@ export class SurfPhysics {
       if (this.modeTime > 5 || (this.modeTime > 1.2 && (input.paddle || input.spin))) this.headOut()
     } else if (this.mode === 'stand') this.stepRide(dt, input)
     else if (this.mode === 'wade') this.stepWade(dt, input)
+    else if (this.mode === 'climb') this.stepClimb(dt)
     else this.stepFloat(dt, input)
     this.stayInBounds(dt)
     this.settle()
+    if ((this.mode as Mode) !== 'wipeout') this.loose?.carry(this, dt)
   }
 
   /** Puts him on the water, on the sand if there is none, or under it. */
@@ -380,6 +390,16 @@ export class SurfPhysics {
 
   // ---- falling ----
 
+  /** Beside his board, with his arms over it: up, and round to face the sea. */
+  private stepClimb(dt: number) {
+    this.turn = lerp(this.turn, 0, damp(7, dt))
+    this.glide(dt, 0, 1.6, 0.04)
+    if (this.bottom < WADE[0]) return this.setMode('wade')
+    const w = this.wave
+    if (w && w.size > 0.9 && w.face < -2.5 && Math.abs(w.ahead / scale(w)) < 1) return this.wipeout('Another one! Hold your breath.')
+    if (this.modeTime > CLIMB_TIME) this.headOut()
+  }
+
   private stepWipeout(dt: number) {
     let deepest = Infinity
     if (this.loose) {
@@ -388,6 +408,16 @@ export class SurfPhysics {
       this.z = at.z
       this.heading = at.heading
       deepest = at.y
+      if (this.modeTime >= HELD_DOWN && this.sea.depth(at.x, at.z) >= WADE[0]) {
+        // The board is what the rest of the game follows, so it carries on from there.
+        this.x = at.board.x
+        this.z = at.board.z
+        this.y = this.sea.height(this.x, this.z)
+        this.bottom = this.sea.depth(this.x, this.z)
+        this.under = this.vx = this.vz = 0
+        this.arms = Math.max(this.arms, 0.5)
+        return this.setMode(this.bottom < WADE[0] ? 'wade' : 'climb')
+      }
     } else {
       this.sea.velocity(this.x, this.z, this.water)
       this.vx = lerp(this.vx, this.water.x, damp(2, dt))
