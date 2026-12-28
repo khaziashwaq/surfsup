@@ -43,6 +43,9 @@ export function scatter(scene: THREE.Object3D, shapes: THREE.Mesh[], spots: Spot
     for (let i = 0; i < p.count; i++) plain.setXYZ(i, ...v.fromBufferAttribute(p, i).applyMatrix4(shape.matrixWorld).toArray())
     geo.setAttribute('position', plain)
     geo.computeVertexNormals()
+    // Where two thin faces share a corner their normals cancel. A direction of no length lights up as a black hole.
+    const n = geo.attributes.normal
+    for (let i = 0; i < n.count; i++) if (v.fromBufferAttribute(n, i).lengthSq() < 0.01) n.setXYZ(i, 0, 1, 0)
     geo.computeBoundingBox()
     const c = geo.boundingBox!.getCenter(v)
     geo.translate(-c.x, -c.y, -c.z)
