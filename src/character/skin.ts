@@ -96,7 +96,7 @@ export class Skin {
         // Water lies in sheets and patches, never evenly.
         skinFilm = smoothstep(0.25, 0.85, sheet.w * 0.75 + drop.w * 0.25 + (uWet - 0.5) * 0.5);
         vec2 dropTilt = (drop.xy * 2.0 - 1.0) * smoothstep(0.2, 0.7, uWet) * (1.0 - blur);
-        float bead = drop.z * smoothstep(0.2, 0.7, uWet);`)
+        float bead = drop.z * smoothstep(0.2, 0.7, uWet) * (1.0 - blur);`)
       put('#include <clearcoat_normal_fragment_maps>', 'clearcoatNormal = normalize(tbn * vec3(skinTilt * mix(0.55, 0.3, skinFilm) * (1.0 - bead) + dropTilt * 1.4, 1.0));')
       put('#include <lights_physical_fragment>', /* glsl */ `#include <lights_physical_fragment>
         float dent = clamp(skinCavity, 0.2, 1.15);
@@ -110,7 +110,10 @@ export class Skin {
           reflectedLight.directSpecular *= behind; reflectedLight.directSpecular /= 1.0 + reflectedLight.directSpecular / 0.2;
           clearcoatSpecularDirect *= mix(behind, 1.0, bead); clearcoatSpecularDirect /= 1.0 + clearcoatSpecularDirect / mix(0.35, 1.5, bead);
         #endif`)
-      put('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = min(gl_FragColor.rgb, vec3(1.25));')
+      put('#include <opaque_fragment>', `#include <opaque_fragment>
+        // In full sun the brightest skin rolls off gently, as film does, so a pale face keeps its shape.
+        float most = max(max(gl_FragColor.r, gl_FragColor.g), max(gl_FragColor.b, 1e-4));
+        gl_FragColor.rgb *= most < 0.36 ? 1.0 : (0.36 + 0.58 * (1.0 - exp(-(most - 0.36) / 0.58))) / most;`)
     }
     m.customProgramCacheKey = () => 'skin' + texels
     return m

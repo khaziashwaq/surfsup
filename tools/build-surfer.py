@@ -135,7 +135,7 @@ for _ in range(5):
     bend = bend * 0.4 + 0.6 * m / np.maximum(cnt, 1)
 cy = V[body[:, :, 0], 1]
 cx = np.abs(V[body[:, :, 0], 0])
-hidden = ((cy < WAIST - 0.012) & (cy > HEM + 0.06) & (cx < arm_x)).all(1)
+hidden = ((cy < WAIST - 0.012) & (cy > max(HEM + 0.06, head['mixamorig:LeftUpLeg'][1] - 0.09)) & (cx < arm_x)).all(1)  # thighs stay whole: you can see up a trouser leg when he is thrown about
 # The head has a map of its own, laid out like the scan with most of the room given to the face.
 nb = {}
 for f in faces['body']:
