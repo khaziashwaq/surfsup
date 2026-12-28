@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math'
-import { Slice } from '../ocean/lip'
+import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math.ts'
+import { Slice } from '../ocean/lip.ts'
 import type { OceanField } from '../ocean/OceanField'
 import type { Rider } from '../surf/Rider'
 import type { SurfPhysics } from '../surf/SurfPhysics'

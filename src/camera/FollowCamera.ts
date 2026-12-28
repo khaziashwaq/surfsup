@@ -1,13 +1,15 @@
 import * as THREE from 'three'
-import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math'
+import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math.ts'
 import type { OceanField } from '../ocean/OceanField'
 import type { Rider } from '../surf/Rider'
 import type { SurfPhysics } from '../surf/SurfPhysics'
-import { Eyes } from './Eyes'
+import { Eyes } from './Eyes.ts'
 
 /** While riding: through his eyes, from behind, or from the water beside him. */
 export const VIEWS = ['eyes', 'follow', 'channel'] as const
 export type View = (typeof VIEWS)[number]
+/** Every shot from outside keeps at least this far from him, in metres. There is no zoom. */
+export const WIDE = 9
 type Shot = { offset: THREE.Vector3; look: THREE.Vector3; rate: number; fov: number }
 
 /**
@@ -24,7 +26,6 @@ export class FollowCamera {
   private look = new THREE.Vector3(0, 0.8, -8)
   yaw = 0 // added by the mouse
   pitch = 0
-  private zoom = 1
   private idle = 9
   private barrel = 0
   private shake = 0
@@ -46,15 +47,11 @@ export class FollowCamera {
     this.look.copy(s.look)
   }
 
-  /** Out through the back of his head. From there it swings round to the next shot. */
+  /** Out of his head: straight to the wide shot, as swinging out would pass close by him. */
   private stepOut(camera: THREE.PerspectiveCamera, surf: SurfPhysics) {
-    this.eyes.on = false
-    this.yaw = this.pitch = this.lift = this.sink = this.roll = 0
-    this.angle = surf.heading + Math.PI
-    this.reach = 0.7
-    this.y = surf.y
-    this.rise = camera.position.y - surf.y + 0.15
-    this.look.set(Math.sin(surf.heading) * 4, 0.8, Math.cos(surf.heading) * 4)
+    this.cut(surf)
+    this.roll = 0
+    camera.fov = this.shot.fov
     camera.near = 0.12
   }
 
@@ -99,9 +96,8 @@ export class FollowCamera {
       shot.rate = 2.4
       shot.fov = 44
     } else if (mode === 'wipeout') {
-      // Pulled in close while he is held down, or the white water hides him.
       const held = this.sink
-      shot.offset.set(-side * lerp(3.4, 1.5, held), 2.1, lerp(4.6, 2.3, held))
+      shot.offset.set(-side * 3.4, 2.1, 4.6)
       shot.look.set(0, 0.2, 0)
       shot.rate = lerp(1.8, 5, held)
     } else if (mode === 'climb') {
@@ -127,12 +123,13 @@ export class FollowCamera {
     } else {
       // Exploring: over his shoulder.
       shot.offset.set(-fx * 4.5 + fz * 0.7, 1.65, -fz * 4.5 - fx * 0.7)
-      shot.look.set(fx * 7, 0.2, fz * 7)
+      shot.look.set(fx * 7, -0.9, fz * 7) // he sits in the middle of the picture, clear of the words below
     }
+    shot.offset.multiplyScalar(Math.max(1, WIDE / shot.offset.length()))
     return shot
   }
 
-  update(camera: THREE.PerspectiveCamera, dt: number, time: number, sea: OceanField, surf: SurfPhysics, rider: Rider, mouse: { x: number; y: number; zoom: number }) {
+  update(camera: THREE.PerspectiveCamera, dt: number, time: number, sea: OceanField, surf: SurfPhysics, rider: Rider, mouse: { x: number; y: number }) {
     const { mode, wave } = surf
     // After a fall it follows the board again and not him, but slides from one to the other.
     if (this.was === 'wipeout' && mode !== 'wipeout') this.gap.add(new THREE.Vector3(this.from.x - surf.x, 0, this.from.z - surf.z)).clampLength(0, 3)
@@ -149,7 +146,6 @@ export class FollowCamera {
     this.idle = mouse.x || mouse.y ? 0 : this.idle + dt
     this.yaw = angleTo(0, this.yaw - mouse.x * 0.0032)
     this.pitch = clamp(this.pitch + mouse.y * 0.0026, -0.5, 0.95)
-    this.zoom = clamp(this.zoom * Math.exp(mouse.zoom * 0.0009), 0.65, 2.2)
     if (this.idle > 1.6 && (mode === 'stand' || mode === 'prone' || mode === 'done')) {
       this.yaw *= 1 - damp(2, dt)
       this.pitch *= 1 - damp(2, dt)
@@ -172,10 +168,10 @@ export class FollowCamera {
     this.look.lerp(s.look, k)
 
     const a = this.angle + this.yaw
-    const reach = this.reach * this.zoom * Math.cos(this.pitch * 0.8) * (1 + portrait * 0.25)
+    const reach = this.reach * lerp(Math.cos(this.pitch * 0.8), 1, this.sink) * (1 + portrait * 0.25)
     const p = camera.position
     this.y = lerp(this.y, surf.y + (mode === 'wipeout' ? 0 : surf.under), damp(mode === 'wipeout' ? 4 : 9, dt))
-    p.set(x + Math.sin(a) * reach, this.y + this.rise * this.zoom + Math.sin(this.pitch) * this.reach * this.zoom, z + Math.cos(a) * reach)
+    p.set(x + Math.sin(a) * reach, this.y + this.rise + Math.sin(this.pitch) * this.reach, z + Math.cos(a) * reach)
     // Dry unless he goes under, and then only for as long as he does.
     const down = mode === 'wipeout' ? surf.under > 0.75 && surf.modeTime > 0.2 : surf.under > 0.18
     this.sink = lerp(this.sink, down ? 1 : 0, damp(down ? 8 : 6, dt))

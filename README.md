@@ -19,7 +19,7 @@ https://vercel.com/new and keep the detected Vite settings.
 | A D | steer |
 | S | turn to face the other way; while riding, slow down so the wave catches up |
 | Space | pop up when the wave lifts you; dive under a wave when paddling out |
-| Mouse | look around (click to capture), also over his shoulder at the barrel; wheel to zoom |
+| Mouse | look around (click to capture), also over his shoulder at the barrel |
 | C, E, R, M | view while riding (his eyes, following, from the channel), shaka, back to the line-up, sound |
 | ` | frame rate, draw calls and memory |
 

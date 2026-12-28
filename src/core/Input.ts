@@ -15,7 +15,6 @@ export class Input {
   private stop = new AbortController()
   private lookX = 0
   private lookY = 0
-  private zoomBy = 0
   private finger: { id: number; x: number; y: number } | undefined
 
   constructor() {
@@ -56,7 +55,6 @@ export class Input {
       }
     }, on)
     for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, () => (this.finger = undefined), on)
-    el.addEventListener('wheel', (e) => (this.zoomBy += e.deltaY), { passive: true, ...on })
     el.addEventListener('contextmenu', (e) => e.preventDefault(), on)
   }
 
@@ -76,8 +74,8 @@ export class Input {
   }
   /** Mouse travel since last asked, in pixels. */
   takeLook() {
-    const look = { x: this.lookX, y: this.lookY, zoom: this.zoomBy }
-    this.lookX = this.lookY = this.zoomBy = 0
+    const look = { x: this.lookX, y: this.lookY }
+    this.lookX = this.lookY = 0
     return look
   }
   dispose() {
