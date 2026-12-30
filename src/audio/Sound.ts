@@ -194,6 +194,84 @@ export class Sound {
     })
   }
 
+  private tone(f: number, at: number, long: number, loud: number, to = f, type: OscillatorType = 'sine') {
+    const o = this.ctx.createOscillator()
+    const g = this.ctx.createGain()
+    o.type = type
+    o.frequency.setValueAtTime(f, at)
+    o.frequency.exponentialRampToValueAtTime(to, at + long * 0.6)
+    g.gain.setValueAtTime(0, at)
+    g.gain.linearRampToValueAtTime(loud, at + 0.008)
+    g.gain.exponentialRampToValueAtTime(0.0005, at + long)
+    o.connect(g).connect(this.master)
+    o.start(at)
+    o.stop(at + long + 0.05)
+  }
+
+  /** One bright note, higher for each good thing in a row. */
+  note(nth: number) {
+    const scale = [0, 2, 4, 7, 9]
+    const f = 523.25 * 2 ** ((scale[nth % 5] + 12 * Math.min(2, Math.floor(nth / 5))) / 12)
+    const t = this.ctx.currentTime + 0.01
+    this.tone(f, t, 0.5, 0.12)
+    this.tone(f * 2.01, t, 0.25, 0.04)
+  }
+
+  /** A new level. */
+  fanfare() {
+    const t = this.ctx.currentTime + 0.05
+    ;[523.25, 659.3, 784, 1046.5, 1318.5].forEach((f, i) => {
+      const last = i === 4 ? 2.2 : 0.7
+      this.tone(f, t + i * 0.11, last, 0.13)
+      this.tone(f * 1.5, t + i * 0.11, last * 0.6, 0.05, f * 1.5, 'triangle')
+    })
+    this.tone(130.8, t + 0.44, 1.8, 0.2, 130.8, 'triangle')
+  }
+
+  /** Two notes down: the last board has gone. */
+  sorry() {
+    const t = this.ctx.currentTime + 0.05
+    this.tone(392, t, 0.6, 0.12, 380, 'triangle')
+    this.tone(261.6, t + 0.24, 1.2, 0.14, 246, 'triangle')
+  }
+
+  /** His heart in his ears. 0 is calm; towards 1 it comes faster and louder. */
+  danger(threat: number) {
+    const t = this.ctx.currentTime
+    if (threat < 0.05) return void (this.beat = Math.max(this.beat, t + 0.15))
+    if (t < this.beat) return
+    this.beat = t + 1.15 - 0.72 * threat
+    const loud = 0.28 + 0.4 * threat
+    this.tone(88, t, 0.24, loud, 40)
+    this.tone(74, t + 0.17 - 0.05 * threat, 0.3, loud * 0.75, 36)
+  }
+  private beat = 0
+
+  /** A bare foot on sand, or in a few centimetres of water. */
+  step(deep: number, hard: number) {
+    if (deep > 0.03) return this.play('slap', 0.1 + 0.25 * hard * Math.min(1, deep * 4 + 0.3), 1.35)
+    const { ctx } = this
+    if (!this.hiss) {
+      this.hiss = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate)
+      const d = this.hiss.getChannelData(0)
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+    }
+    const src = ctx.createBufferSource()
+    const g = ctx.createGain()
+    const f = ctx.createBiquadFilter()
+    f.type = 'bandpass'
+    f.frequency.value = 620 + Math.random() * 260
+    f.Q.value = 0.7
+    src.buffer = this.hiss
+    const t = ctx.currentTime
+    g.gain.setValueAtTime(0, t)
+    g.gain.linearRampToValueAtTime(0.1 + 0.16 * hard, t + 0.012)
+    g.gain.exponentialRampToValueAtTime(0.0006, t + 0.15)
+    src.connect(f).connect(g).connect(this.filter)
+    src.start(t, Math.random() * 0.3, 0.17)
+  }
+  private hiss: AudioBuffer | undefined
+
   update(surf: SurfPhysics, score: number) {
     const { ctx } = this
     const t = ctx.currentTime

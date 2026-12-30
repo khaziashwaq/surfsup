@@ -19,7 +19,22 @@ export class SprayMaker {
     this.bubbles.event(e, surf)
     // Hit by the wave, he is in the spray at once. Thrown off, he makes his own when he lands.
     if (e.type === 'wipeout' && surf.fall === 'foam') for (let i = 0; i < 260; i++) this.spray.emit(surf.x, surf.y + 0.2, surf.z, surf.vx * 0.4, 3, surf.vz * 0.5, 2.6)
+    if (e.type === 'leap') for (let i = 0; i < 150; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.4, 1.6, surf.vz * 0.4, 1.5)
     if (e.type === 'dive') for (let i = 0; i < 70; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.5, 0.9, surf.vz * 0.5, 0.8)
+  }
+
+  /** A foot coming down in shallow water. */
+  footfall(surf: SurfPhysics) {
+    if (surf.bottom < 0.03) return
+    const n = Math.min(60, 14 * surf.speed)
+    const hard = surf.speed / 5
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2
+      const out = (0.4 + 1.1 * Math.random()) * hard
+      const x = surf.x + Math.sin(surf.heading) * 0.3 + Math.cos(a) * 0.12
+      const z = surf.z + Math.cos(surf.heading) * 0.3 + Math.sin(a) * 0.12
+      this.spray.emit(x, surf.sea.height(x, z) + 0.03, z, surf.vx * 0.6 + Math.cos(a) * out, (0.5 + 2 * Math.random() ** 2) * hard, surf.vz * 0.6 + Math.sin(a) * out, 0.35)
+    }
   }
 
   update(dt: number, time: number, surf: SurfPhysics, rider: Rider, below: boolean) {

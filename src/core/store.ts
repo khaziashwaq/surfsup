@@ -2,7 +2,9 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export type Phase = 'title' | 'playing'
-export type Result = { title: string; stats: string; note: string; score: number; dare: string }
+export type Result = { title: string; stats: string; note: string; score: number; dare: string; points: string }
+/** Something worth stopping to look at: a new level, or having to start one again. */
+export type Banner = { over: string; title: string; text: string; good: boolean }
 
 /** What the interface shows. The game writes to it a few times a second; React draws it. Nothing in the game reads it back. */
 export type Hud = {
@@ -16,6 +18,16 @@ export type Hud = {
   score: number | undefined // of the wave he is on, out of ten
   move: string // the turn he has just done
   kai: string // what Kai is saying
+  level: number
+  name: string // of the level
+  points: number
+  need: number
+  boards: number // left. 0 when nobody is counting
+  times: number // what each wave is multiplied by
+  worth: number | undefined // points on the wave he is on
+  banner: Banner | undefined
+  danger: number // 0 none, 1 shark, 2 it is coming
+  next: string // the button that takes him straight to the next wave, or nothing
 }
 
 type State = {
@@ -26,7 +38,7 @@ type State = {
   stats: boolean
 }
 
-export const emptyHud: Hud = { hint: '', urgent: false, arms: undefined, speed: undefined, distance: 0, result: undefined, toast: '', score: undefined, move: '', kai: '' }
+export const emptyHud: Hud = { hint: '', urgent: false, arms: undefined, speed: undefined, distance: 0, result: undefined, toast: '', score: undefined, move: '', kai: '', level: 1, name: '', points: 0, need: 1, boards: 0, times: 1, worth: undefined, banner: undefined, danger: 0, next: '' }
 
 export const useGame = create<State>(() => ({ phase: 'title', hud: emptyHud, fade: 0, muted: false, stats: false }))
 
@@ -42,6 +54,9 @@ type Progress = {
   rides: number
   heat: number // the most his best two waves of one visit have added up to
   dares: string[] // done, by id
+  level: number
+  points: number // towards the next one
+  keepLevel: (level: number, points: number) => void
   keepRide: (distance: number) => boolean
   keepHeat: (heat: number) => boolean
   keepDare: (id: string) => void
@@ -54,6 +69,9 @@ export const useProgress = create<Progress>()(
       rides: 0,
       heat: 0,
       dares: [],
+      level: 1,
+      points: 0,
+      keepLevel: (level, points) => set({ level, points }),
       keepHeat(heat) {
         const record = heat > get().heat
         if (record) set({ heat })

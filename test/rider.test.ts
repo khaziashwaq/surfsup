@@ -113,7 +113,7 @@ for (const who of [1, 4, 6]) {
     let high = 0
     for (let i = 0; i < 60 * 40 && m.surf.mode !== 'done'; i++) {
       m.step(rides(m, (side) => side * (0.85 + 0.55 * Math.sign(Math.sin(m.surf.modeTime * 2.2)))))
-      if (m.surf.mode !== 'stand' || m.surf.modeTime < 1.4) continue
+      if (m.surf.mode !== 'stand' || m.surf.modeTime < 1.9) continue
       const { deck } = m.rider
       const foot = (b: 'LeftFoot' | 'RightFoot') => {
         const l = m.rider.where(b).at
@@ -191,3 +191,27 @@ test('sitting still, he stays still', () => {
   sound(m)
 })
 
+
+test('popping up, both feet land together while his hands are only just leaving, in about the time real surfers take', () => {
+  const { moves, rider, step, surf } = man(1)
+  let landed: number[] = []
+  let hands = 0
+  for (let i = 0; i < 60 * 60 && !(surf.mode === 'stand' && surf.modeTime > 2); i++) {
+    const w = surf.wave
+    step({ paddle: surf.mode === 'prone' || (!!w && w.ahead < 11), pop: surf.caught && surf.mode === 'prone', steer: 0, spin: i === 1 })
+    if (surf.mode !== 'stand') continue
+    const { deck } = rider
+    const height = (b: 'LeftFoot' | 'RightFoot' | 'LeftHand') => turn({ x: rider.where(b).at.x - deck.at.x, y: rider.where(b).at.y - deck.at.y, z: rider.where(b).at.z - deck.at.z }, conj(deck.rot))
+    if (surf.modeTime < 0.6 && height('LeftHand').y < 0.3) hands = surf.modeTime
+    for (const [k, b] of (['LeftFoot', 'RightFoot'] as const).entries()) {
+      const at = height(b)
+      if (landed[k] === undefined && at.y < 0.26 && Math.abs(at.z - (k ? -0.4 : 0.33)) < 0.1) landed[k] = surf.modeTime
+    }
+  }
+  assert.equal(surf.mode, 'stand')
+  assert.ok(hands > 0.3, `his hands left the board after ${hands.toFixed(2)} s`)
+  const [l, r] = landed
+  assert.ok(Math.abs(l - r) < 0.25, `left foot at ${l?.toFixed(2)} s, right at ${r?.toFixed(2)} s`)
+  assert.ok(Math.max(l, r) > 0.6 && Math.max(l, r) < 1.3, `down after ${Math.max(l, r).toFixed(2)} s`)
+  assert.ok(moves.up > 1)
+})

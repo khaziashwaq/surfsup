@@ -1,6 +1,6 @@
 # Surfs Up
 
-A browser surfing game: paddle out, read the sea, catch a wave and ride it.
+A browser surfing game: run down the beach, paddle out, catch a wave and ride it, and keep an eye out for sharks.
 
 Vercel builds and deploys every push. One-time setup: import this repository at
 https://vercel.com/new and keep the detected Vite settings.
@@ -15,12 +15,14 @@ https://vercel.com/new and keep the detected Vite settings.
 
 | | |
 |---|---|
-| W | paddle; while riding, lean forward for speed |
+| W | on the beach, run; in the water, paddle; while riding, lean forward for speed |
 | A D | steer |
 | S | turn to face the other way; while riding, slow down so the wave catches up |
-| Space | pop up when the wave lifts you; dive under a wave when paddling out |
+| Space | pop up when the wave lifts you; dive under a wave when paddling out; push away a shark that is coming at you |
+| Enter or R | straight to the next wave |
+| B | back to the beach |
 | Mouse | look around (click to capture), also over his shoulder at the barrel |
-| C, E, R, M | view while riding (his eyes, following, from the channel), shaka, back to the line-up, sound |
+| C, E, M | view while riding (his eyes, following, from the channel), shaka, sound |
 | ` | frame rate, draw calls and memory |
 
 Arrow keys work too, and phones get buttons.
@@ -30,6 +32,13 @@ Arrow keys work too, and phones get buttons.
 Every wave is scored out of ten, as in a contest: for turns made hard, fast and close to the breaking lip, for time in the barrel and for the
 size of the wave. `src/surf/Judge.ts` only watches what the board really does; there is no button for points. Doing the same turn again is worth less each time,
 and a fall costs a quarter of the score. Your best two waves count.
+
+That score times a hundred is what a ride pays. Finishing on your feet builds a streak worth up to three times as much; falling ends it and pays less than half.
+Points fill the bar for the level. There are ten levels and then an endless one, each with bigger or faster waves, and sharks from the third on. From there you have three boards:
+each fall costs one, and when they are gone the level (never an earlier one) starts again. The whole table is in `src/game/levels.ts`. Levels are kept between visits.
+
+Sharks (`src/surf/Sharks.ts`) come to splashing and lose interest in someone who keeps still. One that has made up its mind comes straight in: push it away with Space
+when it is close. On a wave, a fin ahead has to be steered round. A bump throws you off the board; nobody is ever hurt.
 
 There are twelve dares, from "stand up" to "score a 9". One is shown at a time, but any of them counts whenever it is done. They are kept between visits, and are listed in `src/game/dares.ts`.
 
@@ -43,15 +52,19 @@ React and React Three Fiber host the game, and Zustand carries what the interfac
 | Folder | What it does |
 |---|---|
 | `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU; `lip` knows where the thrown lip is, for keeping his eyes out of it |
-| `src/surf` | `SurfPhysics` moves the board and `Judge` scores the ride. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
+| `src/surf` | `SurfPhysics` moves the board and `Judge` scores the ride. `Sharks` is how the sharks behave. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
 | `src/character` | The surfer: `Moves` decides what he is trying to do and `Rider` lets his body try; then rig, poses, hair, board, leash |
-| `src/camera` | `Eyes` is the view through his eyes, from the moment a wave has him until the ride ends; `FollowCamera` is every other shot, mouse look, title shot |
+| `src/camera` | `Eyes` is the view through his eyes, from when he is up on his feet until the ride ends; `FollowCamera` is every other shot, mouse look, title shot |
 | `src/world` | Sky, sun, land, and `destinations.ts`, which describes each surf spot |
 | `src/fx`, `src/audio`, `src/ui` | Spray and film look, sound, interface |
 | `src/game` | `Session` steps the systems in order; `Scene` connects them to React |
 | `src/core` | Input, stores, device quality, maths |
 
-In the shallows he gets off and walks, and gets back on once it is deep enough to paddle.
+In the shallows he gets off and walks, or runs, and gets back on once it is deep enough to paddle. Running in, he throws himself onto the board.
+
+The pop-up follows measurements of 23 surfers ([Borgonovo-Santos and others, 2021](https://www.mdpi.com/1424-8220/21/5/1783)): hands flat by the ribs, a long push, both feet landing together, about 1.2 seconds in all.
+
+The sea is drawn solid, so from above a shark is a shape painted into the water by `OceanSurface` and only its fin is a model (`src/world/shark.ts`). Under water the whole animal is there.
 
 Physics, camera and spray know the sea only through `OceanSampler` in `src/ocean/types.ts`: height, normal, water velocity,
 depth and turbulence at any world position. `SurfPhysics` never draws, so it is tested headless.
@@ -93,6 +106,7 @@ Files in `public/` are made by the scripts in `tools/`.
 
 - Kai's voice: [Kokoro](https://github.com/hexgrad/kokoro) by hexgrad, Apache 2.0. The lines are checked with [Whisper](https://github.com/openai/whisper)
 - Music: composed with [ACE-Step 1.5](https://github.com/ACE-Music/ACE-Step-1.5), MIT
+- Shark: ["Tiger Shark"](https://sketchfab.com/3d-models/8a19770317984b4a9628934acd587a67) by cebraVFX, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse). Changed: slimmed down and rescaled by `tools/build-shark.mjs`
 - Corals: grown with [Infinigen](https://github.com/princeton-vl/infinigen) by Princeton Vision & Learning Lab, BSD 3-Clause, and [Blender](https://www.blender.org)
 - The shape of the goals, small ones inside larger ones, follows [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios), MIT
 - Surfers' bodies and the photographs behind their skin colour: [MakeHuman](https://static.makehumancommunity.org/) (Data Collection AB, Joel Palmius, Jonas Hauquier), CC0, the photographs by way of [ara3d-data](https://www.npmjs.com/package/ara3d-data)

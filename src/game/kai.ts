@@ -30,6 +30,18 @@ export const LINES = {
   legend: ["That's everything I've got. You're a legend out here."],
   tired: ["Rest your arms a second. They'll come back."],
   shore: ['Too far in! Come back out!', 'Nice sand castle spot. The waves are out here, though.'],
+  run: ["Grab your board and run! It's all happening out there!", 'Come on, last one in buys breakfast!'],
+  shark: ['Shark! Sit still. Do not splash.', "There's a fin behind you! Stay calm!", "Something's circling. Hands out of the water!"],
+  charge: ["It's coming! Push it away!", 'Hands on its nose! Now!'],
+  shoved: ['You just punched a shark! Are you crazy?', "It's leaving! You've got guts!", 'Ha! It did not like that!'],
+  bored: ["It's gone. You can breathe now.", 'Good. It got bored of you.'],
+  bitten: ['It knocked you clean off! Get back on, quick!', 'That was the shark! Are you all in one piece?'],
+  close: ['Oh, that was close!', 'You went right past it! I saw teeth!', 'I could not look!'],
+  ahead: ['Fin ahead! Go round it!', 'Shark on the wave! Steer!'],
+  bomb: ["That's the big one! Look at it!", 'Oh, this one is a monster. Go!'],
+  level: ["That's it! You're ready for the next level!", 'Level up! It only gets better from here!', 'Too easy for you! Let\'s make it harder.'],
+  streak: ["That's three in a row! Don't stop now!", "You're on fire! Keep it going!"],
+  lost: ["That was your last board. Deep breath, we go again.", "So close! Come on, one more try."],
   dive: ['Good dive! Right under it.', "That's how you get out the back."],
 } satisfies Record<string, string[]>
 
@@ -40,7 +52,7 @@ export const TRICKS: Record<Move['trick'], string> = { bottom: 'Bottom turn', to
 export const cueForScore = ({ score }: Card): Cue => (score >= 9 ? 'epic' : score >= 6.5 ? 'great' : score >= 3.5 ? 'good' : 'poor')
 
 /** Shouted over anything else that is being said. */
-const URGENT = new Set<Cue>(['paddle', 'up', 'tube', 'turnround', 'out', 'first'])
+const URGENT = new Set<Cue>(['paddle', 'up', 'tube', 'turnround', 'out', 'first', 'charge', 'shark', 'ahead', 'shoved', 'close'])
 
 /** Decides whether Kai says something, and which line. Never the same one twice running, and never two at once. */
 export class Kai {

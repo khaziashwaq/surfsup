@@ -1,11 +1,11 @@
 export type Held = 'left' | 'right' | 'forward' | 'back'
-export type Press = 'pop' | 'spin' | 'shaka' | 'camera' | 'lineup' | 'mute' | 'stats'
+export type Press = 'pop' | 'spin' | 'shaka' | 'camera' | 'next' | 'beach' | 'mute' | 'stats'
 
 const HELD: Record<string, Held> = {
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back',
 }
 const PRESS: Record<string, Press> = {
-  Space: 'pop', KeyS: 'spin', ArrowDown: 'spin', KeyE: 'shaka', KeyC: 'camera', KeyR: 'lineup', KeyM: 'mute', Backquote: 'stats',
+  Space: 'pop', KeyS: 'spin', ArrowDown: 'spin', KeyE: 'shaka', KeyC: 'camera', KeyR: 'next', Enter: 'next', KeyB: 'beach', KeyM: 'mute', Backquote: 'stats',
 }
 
 /** Keyboard, mouse and touch, turned into what the player means. */
@@ -23,7 +23,7 @@ export class Input {
       const hold = HELD[e.code]
       const press = PRESS[e.code]
       if (!hold && !press) return
-      if (e.target instanceof HTMLButtonElement && e.code === 'Space') e.target.blur()
+      if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) e.target.blur()
       e.preventDefault()
       if (e.repeat) return
       if (hold) this.held.add(hold)

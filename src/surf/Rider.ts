@@ -240,7 +240,9 @@ export class Rider implements LooseBodies {
       const level = mul(deck.rot, goal[b])
       const at = b === 'Head' ? level : held > 0 ? blend(own, level, held) : own
       const leg = /Leg/.test(b)
-      this.muscle(p, at, atMost(vec(go.x * moving, go.y * moving, go.z * moving), 9), dt, 1.7 * aim.effort, leg && standing ? 0.75 : 1)
+      // With weight on them his legs are soft, to take the bumps. Swinging free, they are as quick as he can make them.
+      const free = leg && standing ? 1 - aim.planted[b.startsWith('Left') ? 'LeftFoot' : 'RightFoot'] : 0
+      this.muscle(p, at, atMost(vec(go.x * moving, go.y * moving, go.z * moving), 9 + 5 * free), dt, (1.7 + 0.9 * free) * aim.effort, leg && standing ? lerp(0.75, 1.35, free) : 1)
     }
 
     this.stand(t, moving, dt)

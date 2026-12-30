@@ -1,9 +1,10 @@
 import { touch } from '../core/device'
+import type { Sharks } from '../surf/Sharks'
 import type { SurfPhysics } from '../surf/SurfPhysics'
 
 const key = touch
-  ? { paddle: 'PADDLE', pop: 'POP UP', dive: 'POP UP', turn: 'TURN', left: '◀', right: '▶' }
-  : { paddle: 'W', pop: 'SPACE', dive: 'SPACE', turn: 'S', left: 'A', right: 'D' }
+  ? { paddle: 'PADDLE', skip: 'Skip to the line-up', pop: 'POP UP', dive: 'POP UP', turn: 'TURN', left: '◀', right: '▶' }
+  : { paddle: 'W', skip: 'ENTER', pop: 'SPACE', dive: 'SPACE', turn: 'S', left: 'A', right: 'D' }
 
 const press = touch ? 'Tap' : 'Press'
 
@@ -11,12 +12,21 @@ const press = touch ? 'Tap' : 'Press'
 export const TOO_FAR_IN = 11
 
 /** What someone sitting on the next board would shout. Goes quieter once he has caught a few. */
-export function hintFor(surf: SurfPhysics, rides: number): { hint: string; urgent: boolean } {
+export function hintFor(surf: SurfPhysics, rides: number, sharks: Sharks): { hint: string; urgent: boolean } {
   const { mode, wave: w, facing } = surf
   const say = (hint: string, urgent = false) => ({ hint, urgent })
   const learning = rides < 4
 
+  const hunter = sharks.hunter
+  if (hunter && !surf.caught && (mode === 'sit' || mode === 'prone')) {
+    if (sharks.within(surf)) return say(`${key.pop}! Push it away!`, true)
+    if (hunter.state === 'charge') return say('It is coming. Wait for it…')
+    return say(surf.paddling ? 'Shark! Stop paddling' : 'Shark! Keep still')
+  }
+
   if (mode === 'stand') {
+    const inWay = sharks.all.some((s) => s.state === 'cross' && s.time < 2.5)
+    if (inWay && !surf.inBarrel) return say('SHARK!', true)
     if (surf.inBarrel) return say('BARREL!', true)
     if (surf.ride.time < 2.5 && learning) return say(`Turn along the wave: ${(w?.side ?? 1) > 0 ? key.left : key.right}`)
     return say('')
@@ -24,7 +34,7 @@ export function hintFor(surf: SurfPhysics, rides: number): { hint: string; urgen
   if (mode === 'done' || mode === 'wipeout' || mode === 'climb') return say('')
   if (surf.caught) return say(`${key.pop}!`, true)
 
-  if (mode === 'wade') return say(facing < -0.2 ? `Hold ${key.paddle} to wade back out` : `${press} ${key.turn} to face the sea`)
+  if (mode === 'wade') return say(facing > -0.2 ? `${press} ${key.turn} to face the sea` : surf.bottom < 0.1 ? (surf.speed > 3 ? 'Run! Straight in' : `Hold ${key.paddle} to run into the sea`) : `Hold ${key.paddle} to get back out`)
 
   if (surf.dive) return say('')
 

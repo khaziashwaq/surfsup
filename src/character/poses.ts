@@ -4,6 +4,10 @@ const FLAT: Hand['curl'] = [0.1, 0.05, 0.05, 0.05, 0.05]
 const LOOSE: Hand['curl'] = [0.2, 0.22, 0.28, 0.32, 0.36]
 export const SHAKA: Hand['curl'] = [-0.55, 1, 1.02, 1, -0.06]
 
+/** Where his feet are on the board. */
+const FRONT = 0.33
+const REAR = -0.4
+
 export const SIT: Pose = {
   hips: [0, 0.2, -0.3], hipFront: [0, 0, 1], hipUp: [0, 1, -0.08],
   chestFront: [0, -0.12, 1], chestUp: [0, 1, 0.12], look: [0, -0.02, 1],
@@ -16,12 +20,52 @@ export const SIT: Pose = {
 
 export const PRONE: Pose = {
   hips: [0, 0.205, -0.36], hipFront: [0, -1, 0.05], hipUp: [0, 0.05, 1],
-  chestFront: [0, -1, 0.55], chestUp: [0, 0.5, 1], look: [0, 0.0, 1],
+  chestFront: [0, -1, 0.62], chestUp: [0, 0.6, 1], look: [0, 0.03, 1],
   handL: { pos: [0.4, 0.05, 0.5], elbow: [0.6, 0.8, -0.2], fingers: [0, -0.4, 1], palm: [0, -1, -0.4], curl: FLAT },
   handR: { pos: [-0.4, 0.05, 0.5], elbow: [-0.6, 0.8, -0.2], fingers: [0, -0.4, 1], palm: [0, -1, -0.4], curl: FLAT },
-  footL: { pos: [0.11, 0.215, -1.36], knee: [0, -1, 0], toes: [0, -0.35, -1], sole: [0, -1, 0.3] },
-  footR: { pos: [-0.11, 0.215, -1.36], knee: [0, -1, 0], toes: [0, -0.35, -1], sole: [0, -1, 0.3] },
+  footL: { pos: [0.085, 0.235, -1.36], knee: [0, -1, 0], toes: [0, -0.2, -1], sole: [0, -1, 0.2] },
+  footR: { pos: [-0.085, 0.235, -1.36], knee: [0, -1, 0], toes: [0, -0.2, -1], sole: [0, -1, 0.2] },
   smile: 0,
+}
+
+/** Which row of a table of moments we are in. */
+function lastBefore(rows: readonly (readonly [number, ...unknown[]])[], t: number) {
+  let k = 0
+  while (k + 1 < rows.length && rows[k + 1][0] <= t) k++
+  return k
+}
+
+/**
+ * One arm of the paddle stroke, as coaches teach it. The hand slides in by the nose, fingers first; the elbow stays high while the
+ * forearm drops to make a paddle of itself; it pulls straight back, deep beside the rail, and leaves the water at the hip. Coming
+ * forward the elbow leads until the hand has passed the shoulder. Each row: when, wrist (out, up, along), elbow, fingers.
+ */
+const STROKE: [number, V3, V3, V3][] = [
+  [0.00, [0.27, 0.09, 0.62], [0.75, 0.75, -0.1], [-0.05, -0.55, 1]],
+  [0.10, [0.30, -0.08, 0.58], [0.85, 0.7, 0.1], [0, -1, 0.65]],
+  [0.24, [0.34, -0.30, 0.34], [0.95, 0.55, 0.05], [0, -1, 0.1]],
+  [0.40, [0.35, -0.35, 0.04], [0.9, 0.5, -0.5], [0, -1, -0.2]],
+  [0.52, [0.37, -0.21, -0.20], [0.7, 0.7, -0.9], [0, -0.9, -0.6]],
+  [0.61, [0.42, 0.05, -0.31], [0.6, 1, -0.7], [0, -0.7, -0.75]],
+  [0.74, [0.52, 0.27, -0.05], [0.7, 1.1, -0.15], [0.05, -1, -0.1]],
+  [0.88, [0.42, 0.30, 0.36], [0.85, 0.9, 0.05], [0, -0.6, 0.8]],
+]
+/** `turn` is how far through the stroke, 0 to 1, the hand touching the water at 0. */
+export function strokeArm(s: 1 | -1, turn: number): Hand {
+  const t = ((turn % 1) + 1) % 1
+  const n = STROKE.length
+  const k = lastBefore(STROKE, t)
+  const row = (i: number) => STROKE[(i + n) % n]
+  const from = row(k)[0]
+  const u = (t - from) / ((k + 1 < n ? row(k + 1)[0] : 1) - from)
+  // A smooth curve through all of them, round and round.
+  const curve = (c: 1 | 2 | 3) => [0, 1, 2].map((a) => {
+    const [p0, p1, p2, p3] = [k - 1, k, k + 1, k + 2].map((i) => row(i)[c][a])
+    return p1 + 0.5 * u * (p2 - p0 + u * (2 * p0 - 5 * p1 + 4 * p2 - p3 + u * (3 * (p1 - p2) + p3 - p0)))
+  }) as V3
+  const mirror = ([x, y, z]: V3): V3 => [s * x, y, z]
+  const fingers = curve(3)
+  return { pos: mirror(curve(1)), elbow: mirror(curve(2)), fingers: mirror(fingers), palm: [0, -Math.max(0.25, fingers[2]), -Math.max(0.3, -fingers[1])], curl: FLAT }
 }
 
 // Hands planted under his ribs, arms straightening, toes dug into the tail.
@@ -43,23 +87,47 @@ export const DIVE: Pose = {
   footL: { pos: [0.13, 0.66, -1.2], knee: [0.15, -1, 0.3], toes: [0, 0.1, -1], sole: [0, -1, 0.1] },
 }
 
-// Hips up, front knee driving to his chest, that foot on its way through. The back foot and both hands still carry him.
-export const SNAP: Pose = {
-  ...PUSH,
-  hips: [0.05, 0.6, -0.36], hipFront: [-0.2, -1, 0.35], hipUp: [0, 0.3, 1],
-  chestFront: [-0.1, -0.95, 0.55], chestUp: [0, 0.42, 1],
-  footL: { pos: [0.09, 0.27, -0.3], knee: [0.25, 0.1, 1], toes: [-0.25, -0.35, 1], sole: [0, 1, 0.35] },
-  footR: { pos: [0, 0.2, -0.86], knee: [-0.3, -0.9, 0.5], toes: [-0.25, -0.9, 0.25], sole: [0.1, 0.25, 0.9] },
+/*
+ * Popping up, as measured on 23 surfers (Borgonovo-Santos and others, Sensors 2021, 21, 1783): 1.2 seconds in all. For the first
+ * three fifths both hands push, a forearm's length apart, with the whole weight of the body, and the arms are straight well before
+ * the end. Then both feet land together, about 63 cm apart, knees bent to a right angle, with more of the weight on the front one.
+ */
+
+/** Hands flat beside the lower ribs, elbows folded up behind them. The chest has not moved yet. */
+export const LOAD: Pose = {
+  ...PRONE,
+  chestFront: [0, -1, 0.42], chestUp: [0, 0.42, 1],
+  handL: { pos: [0.23, 0.125, 0.05], elbow: [0.45, 1, -0.9], fingers: [-0.1, 0, 1], palm: [0, -1, 0], curl: FLAT },
+  handR: { pos: [-0.23, 0.125, 0.05], elbow: [-0.45, 1, -0.9], fingers: [0.1, 0, 1], palm: [0, -1, 0], curl: FLAT },
+  footL: { ...PUSH.footL, pos: [0.09, 0.2, -1.22] }, footR: { ...PUSH.footR, pos: [-0.09, 0.2, -1.22] },
 }
 
-// Low over both feet, hands just leaving the deck, eyes already down the line.
-export const TUCK: Pose = {
-  hips: [0.12, 0.46, -0.16], hipFront: [-0.75, -0.3, 0.6], hipUp: [-0.25, 0.9, 0.35],
-  chestFront: [-0.55, -0.6, 0.75], chestUp: [-0.35, 0.85, 0.5], look: [0, 0, 1],
-  handL: { pos: [-0.02, 0.36, 0.58], elbow: [0.6, 0.2, -0.8], fingers: [-0.2, -0.3, 1], palm: [0, -1, -0.3], curl: LOOSE },
-  handR: { pos: [-0.36, 0.36, 0.1], elbow: [-0.2, 0.5, -1], fingers: [-0.4, -0.4, 0.8], palm: [0, -1, -0.2], curl: LOOSE },
-  footL: { pos: [0.06, 0.16, 0.36], knee: [-0.6, 0.4, 0.8], toes: [-0.7, 0, 0.7], sole: [0, 1, 0] },
-  footR: { pos: [0.07, 0.16, -0.48], knee: [-0.9, 0.2, 0.5], toes: [-0.9, 0, 0.3], sole: [0, 1, 0] },
+/** Arms straight, chest high, eyes on the way down the wave. The hips are only just following. */
+export const PRESS: Pose = {
+  ...LOAD,
+  hips: [0, 0.42, -0.4], hipFront: [0, -1, 0.42], hipUp: [0, 0.42, 1],
+  chestFront: [0, -0.72, 0.85], chestUp: [0, 0.85, 0.72], look: [0, 0.05, 1],
+  handL: { ...LOAD.handL, elbow: [0.6, 0.15, -1] }, handR: { ...LOAD.handR, elbow: [-0.6, 0.15, -1] },
+  footL: { ...PUSH.footL, pos: [0.08, 0.2, -1.12] }, footR: { ...PUSH.footR, pos: [-0.08, 0.2, -1.1] },
+}
+
+/** For an instant only his hands are on the board. The hips have shot up and both knees are coming through under them. */
+export const SPRING: Pose = {
+  ...PRESS,
+  hips: [0.05, 0.66, -0.33], hipFront: [-0.32, -0.95, 0.5], hipUp: [0, 0.42, 1],
+  chestFront: [-0.12, -0.95, 0.5], chestUp: [0, 0.45, 1], look: [0, 0.1, 1],
+  footL: { pos: [0.08, 0.31, -0.22], knee: [-0.05, 0.2, 1], toes: [-0.45, -0.3, 1], sole: [0, 1, 0.3] },
+  footR: { pos: [0.05, 0.33, -0.66], knee: [-0.5, -0.1, 0.9], toes: [-0.6, -0.6, 0.5], sole: [0.05, 0.8, 0.6] },
+}
+
+/** Both feet down, low over them, fingertips only now leaving the deck. */
+export const LAND: Pose = {
+  hips: [0.13, 0.46, -0.13], hipFront: [-0.8, -0.3, 0.6], hipUp: [-0.35, 0.85, 0.5],
+  chestFront: [-0.6, -0.7, 0.7], chestUp: [-0.4, 0.72, 0.68], look: [0, 0.08, 1],
+  handL: { pos: [0.02, 0.3, 0.55], elbow: [0.6, 0.2, -0.8], fingers: [-0.2, -0.45, 1], palm: [0, -1, -0.3], curl: LOOSE },
+  handR: { pos: [-0.38, 0.32, 0.12], elbow: [-0.3, 0.5, -1], fingers: [-0.4, -0.5, 0.8], palm: [0, -1, -0.2], curl: LOOSE },
+  footL: { pos: [0.06, 0.16, FRONT], knee: [-0.6, 0.4, 0.8], toes: [-0.7, 0, 0.7], sole: [0, 1, 0] },
+  footR: { pos: [0.08, 0.16, REAR], knee: [-0.9, 0.2, 0.5], toes: [-0.95, 0, 0.2], sole: [0, 1, 0] },
   smile: 0,
 }
 
@@ -69,8 +137,8 @@ export const RIDE: Pose = {
   chestFront: [-0.75, -0.25, 0.8], chestUp: [-0.42, 1, 0.2], look: [-0.12, -0.06, 1],
   handL: { pos: [-0.2, 1.08, 0.66], elbow: [0.5, -0.6, -0.4], fingers: [-0.25, 0.05, 1], palm: [-0.2, -1, 0.1], curl: LOOSE },
   handR: { pos: [-0.3, 1.12, -0.5], elbow: [0.4, -0.7, -0.6], fingers: [-0.7, 0.15, -0.6], palm: [-0.2, -1, 0.1], curl: LOOSE },
-  footL: { pos: [0.06, 0.16, 0.4], knee: [-0.75, 0.2, 0.7], toes: [-0.8, 0, 0.6], sole: [0, 1, 0] },
-  footR: { pos: [0.09, 0.16, -0.46], knee: [-1, 0.2, 0.25], toes: [-1, 0, 0.05], sole: [0, 1, 0] },
+  footL: { pos: [0.06, 0.16, FRONT], knee: [-0.75, 0.2, 0.7], toes: [-0.8, 0, 0.6], sole: [0, 1, 0] },
+  footR: { pos: [0.09, 0.16, REAR], knee: [-1, 0.2, 0.25], toes: [-1, 0, 0.05], sole: [0, 1, 0] },
   smile: 0.2,
 }
 
@@ -128,8 +196,8 @@ export const STAND: Pose = {
  * On foot, seen from the water's surface: `bed` is where the sand is. Holds the board under one arm,
  * or by its rail where it is deep enough to float.
  */
-export function wadePose(bed: number, steps: number, pace: number, float: number, time: number): Pose {
-  const a = (steps / 1.45) * Math.PI * 2 // two steps to a stride
+export function wadePose(bed: number, stride: number, pace: number, float: number, time: number): Pose {
+  const a = stride * Math.PI * 2
   const deep = Math.min(1, -bed)
   const foot = (s: 1 | -1) => {
     const p = a + (s > 0 ? 0 : Math.PI)
@@ -158,6 +226,50 @@ export function wadePose(bed: number, steps: number, pace: number, float: number
       float,
     ),
     footL: foot(1), footR: foot(-1), smile: 0.1,
+  }
+}
+
+/** Metres to a stride, two steps, at this speed: walking, then opening out into a run. */
+export const strideAt = (speed: number) => 1.45 + 1.35 * Math.min(1, Math.max(0, (speed - 1.8) / 3.2))
+
+/** One leg of a run, `t` from the moment the foot lands: under him, off the toes, heel up behind, knee through in front. */
+const DOWN = 0.33 // of the stride, with that foot on the ground
+const SWING: [number, number, number, number][] = [ // when, height, along, how far the toes hang
+  [0, 0.15, -0.54, 0.8], [0.22, 0.40, -0.62, 1.4], [0.45, 0.47, -0.24, 1.1], [0.7, 0.36, 0.26, 0.35], [0.88, 0.19, 0.43, -0.1], [1, 0.085, 0.36, 0],
+]
+function runLeg(s: 1 | -1, t: number, bed: number, deep: number): Foot {
+  let y: number, z: number, hang: number
+  if (t < DOWN) {
+    const u = t / DOWN
+    z = 0.36 - 0.9 * u
+    const off = Math.max(0, (u - 0.62) / 0.38)
+    y = 0.085 + 0.065 * off * off
+    hang = 0.8 * off * off
+  } else {
+    const u = (t - DOWN) / (1 - DOWN)
+    const k = Math.min(SWING.length - 2, lastBefore(SWING, u))
+    const v = (u - SWING[k][0]) / (SWING[k + 1][0] - SWING[k][0])
+    const e = v * v * (3 - 2 * v) * 0.5 + v * 0.5
+    ;[y, z, hang] = [1, 2, 3].map((i) => SWING[k][i] + (SWING[k + 1][i] - SWING[k][i]) * e)
+    y += deep * 0.12 * Math.sin(Math.PI * u) // knees up to clear the water
+  }
+  return { pos: [s * 0.085, bed + y, z], knee: [s * 0.08, 0.1, 1], toes: [s * 0.1, -hang, 1 - 0.55 * Math.max(0, hang)], sole: [0, 1, Math.max(0, hang) * 0.9] }
+}
+
+/** Running down the sand with the board under one arm. `t` is how far through a stride he is. */
+export function runPose(bed: number, t: number): Pose {
+  const deep = Math.min(1, -Math.min(0, bed))
+  const a = t * Math.PI * 2
+  // Lowest with a foot under him, highest in the air between steps.
+  const y = bed + 0.925 - 0.036 * Math.cos(2 * (a - DOWN * Math.PI))
+  const twist = Math.sin(a + 0.55) // left hip forward as the left foot lands
+  const swing = -Math.cos(a - 0.35) // his free arm goes against that leg
+  return {
+    hips: [0.015 * Math.sin(a - DOWN * Math.PI + Math.PI / 2), y, 0], hipFront: [-0.16 * twist, 0, 1], hipUp: [0.05 * Math.cos(a - DOWN * Math.PI), 1, 0.22],
+    chestFront: [0.13 * twist + 0.04, -0.24, 1], chestUp: [0.03, 1, 0.29], look: [0, 0.02, 1],
+    handL: { pos: [0.27 - 0.07 * Math.max(0, swing), y + 0.13 + 0.10 * swing, 0.10 + 0.25 * swing], elbow: [0.45, -0.25, -1], fingers: [-0.2, 0.25 + 0.4 * swing, 1], palm: [-1, 0, 0.1], curl: [0.4, 0.55, 0.6, 0.62, 0.62] },
+    handR: { pos: [-0.36, y - 0.17, 0.09], elbow: [-1, 0.1, -0.6], fingers: [0.45, -1, 0.15], palm: [1, 0.35, 0], curl: [0.5, 0.7, 0.7, 0.7, 0.7] },
+    footL: runLeg(1, t % 1, bed, deep), footR: runLeg(-1, (t + 0.5) % 1, bed, deep), smile: 0.25,
   }
 }
 

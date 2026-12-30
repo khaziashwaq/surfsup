@@ -8,9 +8,10 @@ import { PERSON, WHO } from '../character/people'
 import { Surfer, type SurferData } from '../character/Surfer'
 import { full, low, quality } from '../core/device'
 import { loadSounds } from '../audio/Sound'
-import { damp, lerp } from '../core/math'
+import { clamp, damp, lerp } from '../core/math'
 import { Sharpness } from '../core/pace'
 import { useGame } from '../core/store'
+import { Footprints } from '../fx/Footprints'
 import { SprayMaker } from '../fx/SprayMaker'
 import { makeComposer } from '../fx/post'
 import { Ocean, Whitewater } from '../ocean/OceanSurface'
@@ -19,6 +20,7 @@ import { setWind } from '../world/air'
 import { LOOK } from '../world/looks'
 import { SUN, SUN_COLOR, SUN_STRENGTH, shared } from '../world/light'
 import { makeNature, type NatureFiles } from '../world/nature'
+import { SharkView } from '../world/shark'
 import { Sky } from '../world/sky'
 import { landHeight, landReady } from '../world/terrain'
 import { Phase } from './frame'
@@ -45,6 +47,7 @@ export function Scene({ session }: With) {
   const [foam, face, faceRelief, body, pores, suit = null] = useLoader(THREE.TextureLoader, PHOTOS)
   const [sand, wet, light, canopy, tone, cliff, ledges, creeper, trees, tilt, bark] = useLoader(THREE.TextureLoader, GROUND)
   const [rocks, trunkA, trunkB, twigs, coral] = useGLTF(PROPS, false, false).map((g) => g.scene as THREE.Group)
+  const shark = useGLTF(file('shark.glb'), false, false).scene as THREE.Group
   const figure = useGLTF(file(HIS + 'surfer.glb'), false, false)
   const data = JSON.parse(useLoader(THREE.FileLoader, file(HIS + 'surfer.json')) as string) as SurferData
   const [works] = useState<Works>({})
@@ -57,6 +60,7 @@ export function Scene({ session }: With) {
       <Sea session={session} foam={foam} works={works} />
       <Land session={session} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={[trunkA, trunkB, twigs]} coral={coral} />
       <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={{ face, faceRelief, body, pores }} suit={suit} />
+      <SharkActors session={session} model={shark} />
       <SprayFx session={session} />
       <Film session={session} works={works} />
     </>
@@ -146,6 +150,7 @@ function Sea({ session, foam, works }: With & { works: Works; foam: THREE.Textur
     const at = !playing ? 97 : w && Math.abs(w.ahead) < 14 ? surf.z - w.ahead + 1.2 : surf.z
     focus.current = Math.abs(at - focus.current) > 30 ? at : lerp(focus.current, at, damp(5, real))
     const centre = playing ? surf : { x: BEACH.x, z: 92 }
+    ocean.sharks(playing ? session.sharks.all : [])
     ocean.update(gl, session.dt, session.time, { x: centre.x, z: focus.current }, {
       x: centre.x, z: centre.z, heading: surf.heading,
       visible: playing && mode !== 'wipeout' && mode !== 'wade' ? 1 - surf.dive : 0,
@@ -170,6 +175,7 @@ function SurferActor({ session, figure, data, skin, suit }: With & { figure: THR
   const { group, system: surfer } = useSystem((g) => new Surfer(g, figure, data, skin, PERSON, suit, quality.locks))
   const eye = useMemo(() => new THREE.Vector3(), [])
   const ahead = useMemo(() => new THREE.Vector3(), [])
+  const shoved = useRef(-9)
   useEffect(() => {
     session.embody(bodyFor(surfer.rest))
     session.follow.eyes.brow.set(0, surfer.brow.up, -surfer.brow.out - 0.02)
@@ -190,15 +196,47 @@ function SurferActor({ session, figure, data, skin, suit }: With & { figure: THR
     const had = surfer.strokes
     surfer.update(session.dt, session.surf, session.rider, session.time, eye)
     if (surfer.strokes !== had) session.stroke()
+    session.gait = surfer.gait
+    if (session.shove.at > shoved.current) shoved.current = session.shove.at, surfer.fend(session.time, session.shove.x, session.shove.z)
   }, Phase.character)
   return <primitive object={group} />
 }
 
 function SprayFx({ session }: With) {
   const { group, system: spray } = useSystem((g) => new SprayMaker(g))
+  const { group: ground, system: prints } = useSystem((g) => new Footprints(g))
   useEffect(() => session.on((e) => spray.event(e, session.surf)), [session, spray])
   useFrame(() => {
-    if (session.playing) spray.update(session.dt, session.time, session.surf, session.rider, submerged.value > 0)
+    if (!session.playing) return
+    const { surf } = session
+    spray.update(session.dt, session.time, surf, session.rider, submerged.value > 0)
+    const trod = prints.update(session.time, surf.x, surf.z, surf.heading, session.gait, surf.mode === 'wade' && surf.speed > 0.5, surf.bottom < 0.02)
+    if (trod) session.footfall(), spray.footfall(surf)
+  }, Phase.effects)
+  return <><primitive object={group} /><primitive object={ground} /></>
+}
+
+function SharkActors({ session, model }: With & { model: THREE.Group }) {
+  const { group, system: sharks } = useSystem((g) => new SharkView(g, model))
+  const at = useMemo(() => new THREE.Vector3(), [])
+  useFrame(({ camera, size }) => {
+    sharks.update(session.playing ? session.sharks.all : [], submerged.value > 0)
+    // A mark over the one to watch, or at the edge of the picture on the side where it is. Moved by hand: React is too slow for this.
+    const mark = document.getElementById('mark')
+    if (!mark) return
+    const { surf } = session
+    const s = surf.mode === 'wipeout' ? undefined : session.sharks.worry
+    mark.hidden = !s
+    if (!s) return
+    at.set(s.x, s.y + 1.1, s.z).applyMatrix4(camera.matrixWorldInverse)
+    const behind = at.z > -0.1
+    if (behind) at.z = -0.1 // still says left or right
+    at.applyMatrix4(camera.projectionMatrix)
+    const side = 1 - 56 / size.width
+    const x = behind ? Math.sign(at.x || 1) * side : clamp(at.x, -side, side)
+    const y = clamp(behind ? -0.1 : at.y, -0.55, 0.62)
+    mark.style.transform = `translate(${((x + 1) / 2) * size.width}px, ${((1 - y) / 2) * size.height}px) translate(-50%, -100%)`
+    mark.lastElementChild!.textContent = `${Math.round(Math.hypot(s.x - surf.x, s.z - surf.z))} m`
   }, Phase.effects)
   return <primitive object={group} />
 }

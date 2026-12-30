@@ -9,7 +9,7 @@ const SHELF = 3.2
 /** How far out a wave first shows as a swell. */
 const SPAWN = 200
 
-export type Breaker = { id: number; z: number; peakX: number; size: number; out: number; age: number; fast: number }
+export type Breaker = { id: number; z: number; peakX: number; size: number; out: number; age: number; fast: number; /** the one they will talk about tonight */ bomb: boolean }
 type Layer = { kx: number; kz: number; w: number; a: number; q: number }
 
 /** Distance along the crest from the breaking edge: positive is open face, negative has broken. */
@@ -25,7 +25,8 @@ export function openFace(b: Breaker, x: number) {
  */
 export class OceanField implements OceanSampler {
   time = 0
-  level = 0 // rises as the surfer improves: bigger, faster-breaking waves
+  /** What the day is like: metres added to every wave, how much faster it breaks, and how often a giant turns up. */
+  mood = { big: 0, quick: 0, bombs: 0 }
   breakers: Breaker[] = []
   readonly layers: Layer[]
   private nextWave: number
@@ -215,12 +216,15 @@ export class OceanField implements OceanSampler {
     const side = this.random() < 0.5 ? -1 : 1
     // Waves come in sets. The biggest is usually in the middle.
     const place = Math.sin(((this.inSet + 0.5) / setWaves) * Math.PI)
+    const { big, quick, bombs } = this.mood
+    const bomb = this.random() < bombs
     this.breakers.push({
       id: ++this.ids,
       z,
       peakX: clamp(nearX, ...range) + side * lerp(7, 10, this.random()),
-      size: lerp(size[0], size[1], clamp(place * 0.6 + this.random() * 0.5 - 0.1, 0, 1)) + Math.min(this.level, 6) * 0.1,
-      fast: Math.min(this.level, 6) * 0.3,
+      size: lerp(size[0], size[1], clamp(place * 0.6 + this.random() * 0.5 - 0.1, 0, 1)) + big + (bomb ? 0.55 : 0),
+      fast: quick,
+      bomb,
       out: 0,
       age: 0,
     })
@@ -229,14 +233,14 @@ export class OceanField implements OceanSampler {
   }
 
   /** Makes sure a clean wave is on its way to someone who has just reached the line-up. */
-  freshen(nearX: number) {
-    this.breakers = this.breakers.filter((b) => b.z > this.spec.breakZ + 12 || b.z < -50)
+  freshen(nearX: number, from = -72) {
+    this.breakers = this.breakers.filter((b) => b.z > this.spec.breakZ + 12 || b.z < Math.min(-50, from))
     if (this.breakers.some((b) => b.z < 0 && b.z > -110)) return
     // A whole set, already rolling in.
     const { setWaves, gap, lull, speed } = this.spec
     this.breakers = this.breakers.filter((b) => b.z > 0)
     this.inSet = 0
-    for (let i = 0; i < setWaves; i++) this.spawn(-72 - i * gap * speed, nearX)
-    this.nextWave = Math.max(gap, lull - (SPAWN - 72 - (setWaves - 1) * gap * speed) / speed)
+    for (let i = 0; i < setWaves; i++) this.spawn(from - i * gap * speed, nearX)
+    this.nextWave = Math.max(gap, lull - (SPAWN + from - (setWaves - 1) * gap * speed) / speed)
   }
 }

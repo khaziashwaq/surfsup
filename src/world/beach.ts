@@ -3,6 +3,7 @@ import { smoothstep } from '../core/math'
 import { SHORE_Z } from '../ocean/seabed'
 import { airGLSL, outdoors } from './air'
 import { noiseMapGLSL } from './noise'
+import { TROPICAL } from './destinations'
 import { GRID, hash, landHeight, noise } from './terrain'
 
 export type Spot = { x: number; z: number; size: number; turn: number; y?: number; tip?: number }
@@ -71,10 +72,7 @@ export const meshes = (g: THREE.Object3D) => {
 export function boulders(scene: THREE.Object3D, rocks: THREE.Group, light: THREE.Texture) {
   const spots: Spot[] = []
   const add = (x: number, z: number, size: number, i: number) => spots.push({ x, z, size, turn: hash(i, 40) * 6.28, tip: (hash(i, 41) - 0.5) * 0.5, y: Math.max(landHeight(x, z), -0.9) + size * 0.12 })
-  ;[
-    [-10.2, 103.6, 0.75], [-12.4, 104.6, 1.15], [-11.4, 102.2, 0.5], [-8.6, 103.0, 0.35], [-15.0, 103.2, 0.9],
-    [5.6, 101.8, 0.6], [6.9, 102.6, 1.0], [4.5, 101.0, 0.35], [8.4, 101.9, 0.75], [17.6, 105.4, 1.2],
-  ].forEach(([x, z, s], i) => add(x, z, s, i))
+  TROPICAL.rocks.forEach(({ x, z, r }, i) => add(x, z, r, i))
   for (let i = 10; spots.length < 190 && i < 90000; i++) {
     const x = (hash(i, 31) - 0.5) * 1100
     const z = -150 + hash(i, 32) * 270

@@ -128,6 +128,14 @@ export class Surfer {
   }
 
   /** Throw a shaka for a couple of seconds. */
+  get gait() {
+    return this.moves.gait
+  }
+  /** Put a hand out against something at this place in the world. */
+  fend(time: number, x: number, z: number) {
+    const { x: dx, z: dz } = this.root.worldToLocal(new THREE.Vector3(x, this.root.position.y, z))
+    this.moves.fend(time, dx, dz)
+  }
   throwShaka(time: number, seconds?: number) {
     this.moves.throwShaka(time, seconds)
   }
@@ -199,7 +207,7 @@ export class Surfer {
       const ease = damp(4.5, dt)
       if (wading) {
         // Under his arm, deck to his side; or flat on the water beside him.
-        const step = Math.sin((surf.steps / 1.45) * Math.PI * 4) * 0.015 * moves.pace
+        const step = Math.sin(moves.gait * Math.PI * 4) * lerp(0.015, 0.03, moves.run) * moves.pace
         SPOT.set(lerp(-0.285, -0.56, moves.afloat), lerp(1.03 - Math.max(0, surf.bottom) + step, 0.02, moves.afloat), lerp(0.12, 0.3, moves.afloat))
         TURN.setFromEuler(new THREE.Euler(lerp(-0.07, -0.02, moves.afloat), 0, lerp(1.5, 0.03 * Math.sin(time * 1.7), moves.afloat)))
         this.board.position.lerp(SPOT, ease)

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { angleTo, clamp, damp, lerp, smoothstep } from '../core/math.ts'
+import { sandHeight } from '../ocean/seabed.ts'
 import type { OceanField } from '../ocean/OceanField'
 import type { Rider } from '../surf/Rider'
 import type { SurfPhysics } from '../surf/SurfPhysics'
@@ -8,6 +9,8 @@ import { Eyes } from './Eyes.ts'
 /** While riding: through his eyes, from behind, or from the water beside him. */
 export const VIEWS = ['eyes', 'follow', 'channel'] as const
 export type View = (typeof VIEWS)[number]
+/** Seconds of standing up before the cut to his own eyes: long enough to see him do it. */
+export const SEEN = 1.25
 /** Every shot from outside keeps at least this far from him, in metres. There is no zoom. */
 export const WIDE = 9
 type Shot = { offset: THREE.Vector3; look: THREE.Vector3; rate: number; fov: number }
@@ -66,7 +69,13 @@ export class FollowCamera {
     const fz = Math.cos(surf.heading)
     shot.rate = 3.2
     shot.fov = 52
-    if (mode === 'stand') {
+    if (mode === 'stand' && surf.modeTime < SEEN && this.view === 'eyes') {
+      // Getting up: held side on, so that every part of it is seen.
+      shot.offset.set(side * 3.0, 1.25, 3.4)
+      shot.look.set(-side * 0.3, 0.6, -0.5)
+      shot.rate = 5
+      shot.fov = 44
+    } else if (mode === 'stand') {
       shot.rate = 3.6
       shot.fov = 56 + 16 * smoothstep(4, 9, surf.speed)
       if (this.barrel > 0.25) {
@@ -120,6 +129,23 @@ export class FollowCamera {
       shot.offset.set(-side * lerp(1.2, 3.0, near), 1.25, 3.6)
       shot.look.set(side * lerp(0.2, 1.1, near), 0.5, lerp(-5, -1.4, near))
       shot.fov = surf.caught ? 46 : 52
+    } else if (mode === 'wade') {
+      // On foot: low and well back, wider as he runs, with the sea ahead of him.
+      const run = smoothstep(1.8, 5, surf.speed)
+      shot.offset.set(-fx * 4.5 + fz * 1.3, 1.1 + 0.2 * (1 - run), -fz * 4.5 - fx * 1.3)
+      shot.look.set(fx * 5, 0.7, fz * 5)
+      shot.rate = 2.8
+      shot.fov = 48 + 9 * run
+    } else if (this.menace) {
+      // Someone has come to look at him. From above and beyond him, turning to keep it in the picture.
+      const dx = this.menace.x - surf.x
+      const dz = this.menace.z - surf.z
+      const d = Math.hypot(dx, dz) || 1
+      const { coming } = this.menace
+      shot.offset.set((-dx / d) * 8, coming ? 4.6 : 6, (-dz / d) * 8)
+      shot.look.set((dx / d) * 2.4, -0.4, (dz / d) * 2.4)
+      shot.rate = coming ? 3 : 1.5
+      shot.fov = 52
     } else {
       // Exploring: over his shoulder.
       shot.offset.set(-fx * 4.5 + fz * 0.7, 1.65, -fz * 4.5 - fx * 0.7)
@@ -128,6 +154,9 @@ export class FollowCamera {
     shot.offset.multiplyScalar(Math.max(1, WIDE / shot.offset.length()))
     return shot
   }
+
+  /** The shark he ought to be watching, if there is one. */
+  menace: { x: number; z: number; coming: boolean } | undefined
 
   update(camera: THREE.PerspectiveCamera, dt: number, time: number, sea: OceanField, surf: SurfPhysics, rider: Rider, mouse: { x: number; y: number }) {
     const { mode, wave } = surf
@@ -151,8 +180,8 @@ export class FollowCamera {
       this.pitch *= 1 - damp(2, dt)
     }
 
-    // From the moment the wave has him until the ride is over, you are him.
-    if (this.view === 'eyes' && (mode === 'stand' || (mode === 'prone' && surf.caught))) {
+    // He is seen getting to his feet. From then until the ride is over, you are him.
+    if (this.view === 'eyes' && mode === 'stand' && surf.modeTime > SEEN) {
       if (!this.eyes.on) this.yaw = this.pitch = 0
       this.yaw = clamp(this.yaw, -2.5, 2.5)
       return this.eyes.update(camera, dt, time, sea, surf, rider, this.side, this)
@@ -175,7 +204,7 @@ export class FollowCamera {
     // Dry unless he goes under, and then only for as long as he does.
     const down = mode === 'wipeout' ? surf.under > 0.75 && surf.modeTime > 0.2 : surf.under > 0.18
     this.sink = lerp(this.sink, down ? 1 : 0, damp(down ? 8 : 6, dt))
-    const floor = Math.max(surf.sea.height(p.x, p.z), surf.sea.height(p.x + 0.5, p.z), surf.sea.height(p.x, p.z - 0.6)) + (this.barrel > 0.25 ? 0.22 : 0.5)
+    const floor = Math.max(surf.sea.height(p.x, p.z), surf.sea.height(p.x + 0.5, p.z), surf.sea.height(p.x, p.z - 0.6), sandHeight(p.x, p.z)) + (this.barrel > 0.25 ? 0.22 : 0.5)
     const need = Math.max(0, floor - p.y)
     this.lift = lerp(this.lift, need, damp(need > this.lift ? 10 : 2.5, dt))
     p.y += Math.max(this.lift, need - 0.3)

@@ -3,10 +3,11 @@ import { clamp, damp, lerp, smoothstep } from '../core/math.ts'
 import { ENDS, type Aim, type End, type Rider } from '../surf/Rider.ts'
 import { deckAt } from '../surf/hull.ts'
 import { CLIMB_TIME, type SurfPhysics } from '../surf/SurfPhysics.ts'
-import { BARREL, DIVE, PRONE, PUSH, RIDE, SIT, SNAP, STAND, STRADDLE, TUCK, hang, haul, shaka, wadePose } from './poses.ts'
+import { BARREL, DIVE, LAND, LOAD, PRESS, PRONE, PUSH, RIDE, SIT, SPRING, STAND, STRADDLE, hang, haul, runPose, shaka, strideAt, strokeArm, wadePose } from './poses.ts'
 import { Rig, Springs, mix, type Pose, type V3 } from './rig.ts'
 
-const POP_TIME = 0.8
+/** Seconds from his hands touching the deck to standing: as long as it takes real surfers. */
+export const POP_TIME = 1.2
 const SHAKA_TIME = 2.6
 const PARTS = ['Hips', 'Spine', 'Spine2', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']
 
@@ -19,7 +20,11 @@ export class Moves {
   pose: Pose = SIT
   /** Radians of paddling, for both arms together: half a turn is one hand in the water. */
   stroke = 0
+  /** The same as seen by his shoulders: which one is down, -1 to 1. */
+  rock = 0
   pace = 0 // 0 standing still, 1 walking
+  run = 0 // 0 walking, 1 running
+  gait = 0 // strides taken
   afloat = 1 // whether the board floats beside him or is carried
 
   private rig: Rig
@@ -56,6 +61,9 @@ export class Moves {
     const { mode, modeTime } = surf
     this.afloat = lerp(this.afloat, smoothstep(0.32, 0.46, surf.bottom), damp(4, dt))
     this.pace = lerp(this.pace, mode === 'wade' ? smoothstep(0.1, 1, surf.speed) : 0, damp(6, dt))
+    this.run = lerp(this.run, mode === 'wade' ? smoothstep(2, 3.4, surf.speed) : 0, damp(7, dt))
+    if (mode === 'wade') this.gait += (surf.speed * dt) / strideAt(surf.speed)
+    this.rock = lerp(this.rock, surf.paddling ? Math.sin(this.stroke - 0.5) : 0, damp(9, dt))
     if (mode === 'wipeout') {
       this.lost = true
       this.was = mode
@@ -73,6 +81,7 @@ export class Moves {
     this.back += dt
 
     let { target, ease } = this.want(dt, surf, rider, time, eye)
+    if ((mode === 'sit' || mode === 'prone') && time - this.fending.at < 1) (target = this.withFend(target, time)), (ease = 18)
     if (mode !== this.was) {
       this.rising = this.was === 'prone'
       this.settling = this.was === 'sit'
@@ -120,7 +129,7 @@ export class Moves {
       const foot = e.endsWith('Foot')
       if (mode === 'wade') {
         const up = p.y + Math.max(0, surf.bottom) - 0.085 - this.build.ankle
-        planted[e] = foot ? lerp(0.45, 1, smoothstep(0.05, 0.015, up)) : 0
+        planted[e] = foot ? lerp(0.45, 1, smoothstep(0.05, 0.015, up)) : 0 // even running, the next foot is never far off the ground
         continue
       }
       const on = foot ? rig.position(e.replace('Foot', 'ToeBase')) : p // the ball of his foot, or his palm
@@ -141,17 +150,18 @@ export class Moves {
     if (mode === 'stand' || mode === 'done') {
       // Each part of getting up waits for the last: he cannot step through until his arms have lifted him.
       if (this.was !== 'stand' && this.was !== 'done') this.up = 0
-      this.up += (dt / POP_TIME) * clamp(1.35 - rider.behind, 0.12, 1)
+      this.up += (dt / POP_TIME) * clamp(1.6 - rider.behind, 0.3, 1)
       const pop = mode === 'stand' && !rider.fresh ? this.up : 1
       let target = this.ride(dt, surf, rider, time)
       let ease = 11
       if (pop < 1) {
-        // Hands down, push, front foot through, up.
-        const low = lean(TUCK, rider.weight, 0.9)
-        target = pop < 0.3 ? mix(PRONE, PUSH, smoothstep(0, 0.28, pop))
-          : pop < 0.52 ? mix(PUSH, SNAP, smoothstep(0.3, 0.52, pop))
-          : pop < 0.72 ? mix(SNAP, low, smoothstep(0.52, 0.72, pop))
-          : mix(low, target, smoothstep(0.72, 1, pop))
+        const low = lean(LAND, rider.weight, 0.9)
+        // His legs are heavy and take a moment to come through, so he starts them before his arms are done.
+        target = pop < 0.1 ? mix(PRONE, LOAD, smoothstep(0, 0.08, pop))
+          : pop < 0.36 ? mix(LOAD, PRESS, smoothstep(0.09, 0.32, pop))
+          : pop < 0.5 ? mix(PRESS, SPRING, smoothstep(0.34, 0.48, pop))
+          : pop < 0.66 ? mix(SPRING, low, smoothstep(0.5, 0.62, pop))
+          : mix(low, target, smoothstep(0.7, 1, pop))
         ease = 40
       }
       if (mode === 'done') {
@@ -165,7 +175,7 @@ export class Moves {
       return { target: this.standingShaka(target, time, eye, mode === 'done' ? smoothstep(0, 0.9, modeTime) : 0), ease }
     }
     if (mode === 'prone') return { target: surf.dive > 0 ? DIVE : this.paddle(dt, surf, time), ease: surf.dive > 0 ? 11 : modeTime < 0.7 ? 9 : 24 }
-    if (mode === 'wade') return { target: wadePose(-Math.max(0, surf.bottom), surf.steps, this.pace, this.afloat, time), ease: this.back < 1.4 ? 5 : modeTime < 0.8 ? 8 : 26 }
+    if (mode === 'wade') return { target: this.walk(surf, time), ease: this.back < 1.4 ? 5 : modeTime < 0.8 ? 8 : 26 }
     if (mode === 'climb') {
       const t = modeTime / CLIMB_TIME
       const kick = Math.sin(modeTime * 13)
@@ -211,25 +221,57 @@ export class Moves {
     return lean(still, rider.weight, 0.9)
   }
 
+  private walk(surf: SurfPhysics, time: number): Pose {
+    const bed = -Math.max(0, surf.bottom)
+    const walk = wadePose(bed, this.gait + 0.5, this.pace, this.afloat, time)
+    return this.run < 0.01 ? walk : mix(walk, runPose(bed, this.gait), this.run)
+  }
+
   private paddle(dt: number, surf: SurfPhysics, time: number): Pose {
-    if (!surf.paddling || surf.caught) return { ...PRONE, chestUp: [0, 0.62, 1], handL: PUSH.handL, handR: PUSH.handR }
-    this.stroke += dt * (3.6 + 2.8 * surf.arms)
-    const arm = (s: 1 | -1) => {
-      // Reach, catch, pull through the water, recover over the top.
-      const a = (s > 0 ? 0 : Math.PI) - this.stroke
-      const c = Math.cos(a)
-      const d = Math.sin(a)
-      const h = s > 0 ? PRONE.handL : PRONE.handR
-      return {
-        ...h,
-        pos: [s * (0.39 + 0.05 * Math.abs(d)), 0.12 + (d > 0 ? 0.24 : 0.3) * d, 0.32 + 0.44 * c] as V3,
-        elbow: [s * 0.8, 1, -0.3] as V3,
-        fingers: [0, -0.25 - 0.8 * Math.max(0, -d) + 0.2 * c, 0.4 + 0.6 * c] as V3,
-        palm: [0, -0.8, -0.6] as V3,
-      }
+    if (!surf.paddling || surf.caught) return { ...LOAD, chestFront: PRONE.chestFront, chestUp: PRONE.chestUp }
+    // With a wave on its way he digs: quicker, and lower over the board.
+    const w = surf.wave
+    this.dig = lerp(this.dig, surf.facing > 0.3 && !!w && w.ahead < 13 && w.ahead > -2 ? 1 : 0, damp(4, dt))
+    const { dig, stroke } = this
+    this.stroke += dt * (3.5 + 2 * surf.arms + 2.2 * dig * smoothstep(0, 0.2, surf.arms))
+    const turn = stroke / (Math.PI * 2)
+    // He rolls onto the arm that is pulling, shoulders more than hips, and his head stays level.
+    const roll = Math.sin(stroke - 0.5) * -(0.27 + 0.06 * dig)
+    const kick = Math.sin(stroke * 1 + 0.6)
+    const legs = (s: 1 | -1) => { const f = s > 0 ? PRONE.footL : PRONE.footR; return { ...f, pos: [f.pos[0] + roll * 0.05, f.pos[1] + 0.02 + s * kick * 0.028, f.pos[2]] as V3 } }
+    return {
+      ...PRONE, handL: strokeArm(1, turn), handR: strokeArm(-1, turn + 0.5), footL: legs(1), footR: legs(-1),
+      hipFront: [roll * 0.4, -1, 0.05], chestFront: [roll, -1, 0.62 - 0.16 * dig], chestUp: [0, 0.6 - 0.14 * dig, 1],
+      look: [roll * 0.12 + Math.sin(time * 0.5) * 0.05 * (1 - dig), 0.05 + Math.sin(time * 0.8) * 0.02, 1],
     }
-    const roll = Math.sin(this.stroke) * -0.14
-    return { ...PRONE, handL: arm(1), handR: arm(-1), chestFront: [roll, -1, 0.55], look: [roll * 0.4, 0.02 + Math.sin(time) * 0.02, 1] }
+  }
+  private dig = 0
+
+  /** Both hands out to one side, hard, at whatever is there. */
+  fend(time: number, x: number, z: number) {
+    const d = Math.hypot(x, z) || 1
+    this.fending = { at: time, x: x / d, z: z / d }
+  }
+  private fending = { at: -9, x: 1, z: 0 }
+  private withFend(p: Pose, time: number): Pose {
+    const { at, x, z } = this.fending
+    const t = time - at
+    const amount = smoothstep(0, 0.14, t) * (1 - smoothstep(0.45, 0.95, t))
+    if (amount <= 0) return p
+    const low = p.chestUp[2] > 0.8 // lying down
+    const up = low ? 0.2 : 0.34
+    const from: V3 = [0.12 * x, 0, (low ? 0.15 : 0) + 0.1 * z]
+    const reach = low ? 0.62 : 0.66
+    const palm = (s: number) => ({
+      pos: [from[0] + x * reach + z * 0.09 * s, up, from[2] + z * reach - x * 0.09 * s] as V3, elbow: [s * 0.6, 0.5, -0.4] as V3,
+      fingers: [x * 0.5, 0.8, z * 0.5] as V3, palm: [x, -0.1, z] as V3, curl: p.handL.curl,
+    })
+    // The hand on that side, and the other as well if it can get there.
+    const both = Math.abs(x) < 0.75
+    return mix(p, {
+      ...p, handL: x > 0 || both ? palm(1) : p.handL, handR: x <= 0 || both ? palm(-1) : p.handR,
+      look: [x, -0.1, z], chestFront: [p.chestFront[0] + x * 0.35, p.chestFront[1], p.chestFront[2] + z * 0.2],
+    }, amount)
   }
 
   withShaka(p: Pose, time: number, eye: THREE.Vector3, hand: 'L' | 'R', at: V3) {

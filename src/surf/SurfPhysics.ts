@@ -15,7 +15,7 @@ export type SurfInput = {
 }
 export type Ride = { time: number; distance: number; topSpeed: number; barrel: number }
 export type SurfEvent =
-  | { type: 'stand' | 'dive' | 'edge' }
+  | { type: 'stand' | 'dive' | 'edge' | 'leap' }
   | { type: 'missed'; message: string }
   | { type: 'wipeout'; message: string; ride?: Ride }
   | { type: 'rideEnd'; message: string; ride: Ride; made: boolean }
@@ -29,7 +29,13 @@ export interface LooseBodies {
   step(dt: number): { x: number; y: number; z: number; heading: number; board: { x: number; z: number } }
 }
 
-export type Place = { lineup: { x: number; z: number }; bounds: { x: [number, number]; z: [number, number] } }
+export type Place = {
+  lineup: { x: number; z: number }
+  beach?: { x: number; z: number }
+  bounds: { x: [number, number]; z: [number, number] }
+  /** Things to run round: where, and how wide. */
+  rocks?: { x: number; z: number; r: number }[]
+}
 
 const SPIN_TIME = 0.75
 /** How long he can lie on a steep face before the nose goes under: once it has him, long enough to see the word and press the key. */
@@ -39,9 +45,11 @@ const EAGER = 0.6
 const DIVE_TIME = 2.7
 const DIVE_DEPTH = 1.3 // metres, where there is that much water
 /** Shallower than the first he stands up and walks; deeper than the second he gets back on. */
-const WADE: [number, number] = [0.55, 0.85]
+const WADE: [number, number] = [0.42, 0.68]
+const LEAP = 0.5 // running, he throws himself onto the board as soon as there is this much water
 const WALK = 1.8
-const RIP = 0.75 // m/s: water pushed in by the waves runs back out, and carries a surfer who knows to use it
+const RUN = 5.4 // m/s on hard sand, with a board under his arm
+const RIP = 1.5 // m/s: water pushed in by the waves runs back out, and carries a surfer who knows to use it
 const HELD_DOWN = 3 // seconds before he has hold of his board again
 export const CLIMB_TIME = 2 // and how long he takes to get back on it
 /** Distances across a wave, compared with one two metres high. */
@@ -62,10 +70,9 @@ export class SurfPhysics {
   trim = 0 // weight along the board while riding: +1 forward for speed, -1 back to stall
   arms = 1 // paddling energy
   dive = 0 // 0 on the surface, 1 at the bottom of a duck dive
-  fall: 'nose' | 'foam' | 'balance' = 'balance' // what threw him, the last time he fell
+  fall: 'nose' | 'foam' | 'balance' | 'shark' = 'balance' // what threw him, the last time he fell
   under = 0 // how far below the surface that is, in metres
   bottom = 3 // how far below the surface the sand is
-  steps = 0 // metres walked, for the legs
   paddling = false
   spinning = false
   caught = false
@@ -89,6 +96,7 @@ export class SurfPhysics {
   private spinTime = 0
   private diveTime = 0
   private atEdge = false
+  private hurry = 0 // 0 walking, 1 flat out
 
   constructor(sea: OceanSampler, place: Place) {
     this.sea = sea
@@ -117,7 +125,22 @@ export class SurfPhysics {
     this.y = this.sea.height(this.x, this.z)
   }
 
+  /** On the sand, board under his arm, looking out to sea. */
+  toBeach() {
+    this.toLineup()
+    if (!this.place.beach) return
+    Object.assign(this, this.place.beach)
+    this.setMode('wade')
+    this.settle()
+  }
+
+  /** Something hits his board from below. */
+  knock(message: string) {
+    if (this.mode !== 'wipeout') this.wipeout(message, 'shark')
+  }
+
   private setMode(mode: Mode) {
+    if (mode !== 'wade') this.hurry = 0
     this.mode = mode
     this.modeTime = this.catchTimer = this.steepTimer = this.slowTimer = this.eager = 0
     this.paddling = this.inBarrel = false
@@ -268,7 +291,12 @@ export class SurfPhysics {
     else this.heading += this.turn * 1.9 * dt
 
     const deep = clamp(this.bottom, 0, 1)
-    const pace = input.paddle && !this.spinning ? WALK * (1 - 0.4 * deep) : 0
+    // The first steps are a walk; keep going and he breaks into a run. Water takes the run out of his legs.
+    const go = input.paddle && !this.spinning
+    this.hurry = go ? Math.min(1, this.hurry + dt / 0.9) : Math.max(0, this.hurry - dt * 3)
+    const walk = WALK * (1 - 0.4 * deep)
+    const run = lerp(RUN, 1.7, smoothstep(0.02, 0.6, deep)) * (1 - 0.12 * Math.abs(this.turn))
+    const pace = go ? lerp(walk, run, smoothstep(0.25, 1, this.hurry)) : 0
     // Feet on the sand hold him against the water, though the white water still shoves.
     const w = this.water
     this.sea.velocity(this.x, this.z, w)
@@ -276,9 +304,42 @@ export class SurfPhysics {
     this.vx = lerp(this.vx, Math.sin(this.heading) * pace + w.x * shove, damp(6, dt))
     this.vz = lerp(this.vz, Math.cos(this.heading) * pace + w.z * shove, damp(6, dt))
     this.x += this.vx * dt
-    this.z = Math.min(this.z + this.vz * dt, this.place.bounds.z[1] + 9) // up onto dry sand, but the board stays with the sea
-    this.steps += pace ? this.speed * dt : 0
-    if (this.sea.depth(this.x, this.z) > WADE[1] && !this.spinning) this.setMode(input.paddle ? 'prone' : 'sit')
+    this.z += this.vz * dt
+    this.round(dt)
+    if (this.spinning) return
+    const depth = this.sea.depth(this.x, this.z)
+    if (go && this.facing < -0.3 && depth > LEAP && this.hurry > 0.8) {
+      // Board out in front, and onto it, with all the speed he has.
+      this.setMode('prone')
+      this.vx += Math.sin(this.heading) * 1.3
+      this.vz += Math.cos(this.heading) * 1.3
+      this.onEvent({ type: 'leap' })
+    } else if (depth > WADE[1]) this.setMode(input.paddle ? 'prone' : 'sit')
+  }
+
+  /** Keeps him on the beach, and out of the rocks. */
+  private round(dt: number) {
+    const { bounds, rocks } = this.place
+    const inland = bounds.z[1] + 18 // where the dunes begin
+    if (this.z > inland) this.z = inland
+    this.x = clamp(this.x, bounds.x[0] + 12, bounds.x[1] - 12)
+    for (const { x, z, r } of rocks ?? []) {
+      const dx = this.x - x
+      const dz = this.z - z
+      const d = Math.hypot(dx, dz)
+      const room = r + 0.35
+      if (d >= room || d < 1e-6) continue
+      this.x = x + (dx / d) * room
+      this.z = z + (dz / d) * room
+      // What is left of his speed goes round it.
+      // Nobody runs on the spot against a rock: he turns to go round it, whichever way is nearer.
+      if (this.speed > 0.5) this.heading += Math.sign(angleTo(Math.atan2(-dx, -dz), this.heading) || 1) * dt * 2.5
+      const into = (this.vx * dx + this.vz * dz) / d
+      if (into < 0) {
+        this.vx -= (into * dx) / d
+        this.vz -= (into * dz) / d
+      }
+    }
   }
 
   // ---- sitting, spinning, paddling, duck diving ----
@@ -308,7 +369,12 @@ export class SurfPhysics {
     if (this.paddling) this.arms = Math.max(0, this.arms - dt / 8)
     else if (this.mode === 'prone') this.arms = Math.min(1, this.arms + dt * 0.08)
     this.glide(dt, thrust, this.mode === 'sit' ? 1.6 : 0.62, 0.04)
-    if (this.paddling && this.facing < -0.3) this.z -= RIP * smoothstep(6, 26, this.z) * dt
+    if (this.paddling && this.facing < -0.3) {
+      // Not while white water is rushing the other way.
+      const v = this.wave
+      const against = v && v.face < -2.5 ? smoothstep(-22, -12, v.ahead) * (1 - smoothstep(4, 9, v.ahead)) : 0
+      this.z -= RIP * smoothstep(6, 26, this.z) * (1 - 0.5 * smoothstep(70, 90, this.z)) * (1 - against) * dt
+    }
     if (this.bottom < WADE[0] && !this.caught && !this.dive) return this.setMode('wade')
     if (input.pop && this.mode === 'prone' && this.facing < -0.2 && !this.diveTime && this.bottom > 0.9) {
       this.diveTime = DIVE_TIME

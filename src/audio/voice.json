@@ -1,262 +1,374 @@
 {
  "Hey, you made it! I'm Kai. I'll be in the channel, yelling at you.": [
   0.0,
-  3.002
+  3.004
  ],
  "Look at that water. Come on, first wave is yours.": [
-  3.252,
+  3.254,
   2.534
  ],
  "Welcome back! It's still pumping.": [
-  6.035,
+  6.038,
   1.596
  ],
  "Hey, there you are. Ready for another one?": [
-  7.881,
+  7.883,
   1.849
  ],
  "Watch the horizon. When it goes dark, that's a wave.": [
-  9.98,
-  2.686
+  9.982,
+  2.687
  ],
  "No rush. The good ones are worth the wait.": [
-  12.916,
+  12.919,
   1.907
  ],
  "Breathe. Just feel it lift you.": [
-  15.073,
+  15.076,
   1.477
  ],
  "Best office in the world, this.": [
-  16.8,
-  1.488
+  16.803,
+  1.487
  ],
  "Something's coming. I can feel it.": [
-  18.538,
+  18.541,
   1.735
  ],
  "That one's yours! Turn around!": [
-  20.523,
-  1.359
+  20.526,
+  1.358
  ],
  "Outside! Turn and face the beach!": [
-  22.131,
-  1.555
+  22.135,
+  1.556
  ],
  "Now! Paddle, paddle, paddle!": [
-  23.936,
-  1.273
+  23.941,
+  1.281
  ],
  "Go, go, go! Dig deep!": [
-  25.459,
-  1.22
+  25.472,
+  1.228
  ],
  "This one! Paddle!": [
-  26.929,
-  0.977
+  26.95,
+  0.969
  ],
  "Get up! Get up!": [
-  28.156,
+  28.169,
   0.879
  ],
  "Stand up!": [
-  29.286,
+  29.299,
   0.785
  ],
  "Now! On your feet!": [
-  30.32,
-  0.969
+  30.334,
+  0.958
  ],
  "You're up! You're surfing!": [
-  31.539,
+  31.542,
   1.053
  ],
  "Yes! Ride along the wave!": [
-  32.842,
+  32.845,
   1.363
  ],
  "You're on! Get moving!": [
-  34.456,
-  1.075
+  34.458,
+  1.073
  ],
  "That's it, look where you want to go!": [
   35.781,
-  1.589
+  1.587
  ],
  "You're inside it! Stay there!": [
-  37.62,
+  37.618,
   1.273
  ],
  "Get in there!": [
-  39.143,
+  39.141,
   0.793
  ],
  "Oh, you are so deep!": [
-  40.187,
-  1.003
+  40.184,
+  0.997
  ],
  "Out the other side! Are you kidding me?": [
-  41.439,
+  41.431,
   1.616
  ],
  "You came out! You came out!": [
-  43.305,
-  1.192
+  43.297,
+  1.188
  ],
  "Right out the end! Yes!": [
-  44.748,
-  1.35
+  44.736,
+  1.349
  ],
  "Oh, nice turn!": [
-  46.348,
-  0.896
+  46.335,
+  0.92
  ],
  "Big spray!": [
-  47.494,
+  47.504,
   0.827
  ],
  "Do that again!": [
-  48.571,
+  48.581,
   0.886
  ],
  "So smooth!": [
-  49.706,
-  0.811
+  49.717,
+  0.799
  ],
  "Beautiful cutback!": [
-  50.768,
-  1.089
+  50.767,
+  1.088
  ],
  "Right back to the white water. Lovely.": [
-  52.106,
+  52.105,
   2.006
  ],
  "Don't go straight down. Turn along the wave.": [
-  54.363,
-  2.114
+  54.361,
+  2.115
  ],
  "Nose went in. Lean back, and angle it.": [
-  56.727,
+  56.725,
   1.89
  ],
  "Ouch. That's one way to check the bottom.": [
-  58.867,
-  1.703
+  58.866,
+  1.704
  ],
  "It caught you. Stay ahead of the white stuff.": [
   60.82,
-  2.003
+  2.001
  ],
  "Washing machine! You okay?": [
-  63.073,
-  1.363
+  63.071,
+  1.36
  ],
  "Hold your breath, it lets go in a second.": [
-  64.686,
+  64.68,
   1.849
  ],
  "Too soon. Wait till it really has you.": [
-  66.784,
+  66.779,
   1.799
  ],
  "Almost. Let the wave lift you first, then stand.": [
-  68.833,
+  68.828,
   2.396
  ],
  "Missed it. Start paddling a bit sooner.": [
-  71.479,
-  1.837
+  71.474,
+  1.891
  ],
  "It went under you. Next one.": [
-  73.566,
+  73.615,
   1.476
  ],
  "That's a start. Stay closer to the steep bit.": [
-  75.292,
-  2.151
+  75.342,
+  2.149
  ],
  "Okay. Now try turning on the next one.": [
-  77.693,
-  1.948
+  77.741,
+  1.949
  ],
  "Good, you stayed up. Now have some fun with it.": [
-  79.89,
+  79.94,
   2.141
  ],
  "Nice one! That had real style.": [
-  82.282,
+  82.331,
   1.54
  ],
  "Now we're talking!": [
-  84.071,
-  0.972
+  84.121,
+  0.971
  ],
  "I'd have been happy with that.": [
-  85.293,
+  85.342,
   1.286
  ],
  "Whoa! That was a proper wave!": [
-  86.829,
+  86.878,
   1.497
  ],
  "The whole beach saw that!": [
-  88.576,
-  1.198
+  88.625,
+  1.199
  ],
  "Who even are you right now?": [
-  90.025,
+  90.074,
   1.204
  ],
  "Are you serious? That was unreal!": [
-  91.479,
-  1.747
+  91.529,
+  1.74
  ],
  "Best wave of the day. Best wave of the year!": [
-  93.476,
+  93.519,
   2.234
  ],
  "That's the one I dared you to do!": [
-  95.959,
-  1.553
+  96.002,
+  1.559
  ],
  "Done! All right, try this next.": [
-  97.762,
-  1.617
+  97.812,
+  1.614
  ],
  "Ticked it off! I've got a harder one.": [
-  99.629,
-  1.7
+  99.676,
+  1.702
  ],
  "Okay, you're not a beginner any more.": [
-  101.579,
-  1.746
+  101.628,
+  1.745
  ],
  "People are starting to know your name out here.": [
-  103.576,
-  1.958
+  103.623,
+  1.959
  ],
  "That's everything I've got. You're a legend out here.": [
-  105.784,
-  2.399
+  105.832,
+  2.392
  ],
  "Rest your arms a second. They'll come back.": [
-  108.433,
-  1.964
+  108.474,
+  1.959
  ],
  "Too far in! Come back out!": [
-  110.647,
-  1.406
+  110.683,
+  1.404
  ],
  "Nice sand castle spot. The waves are out here, though.": [
-  112.303,
-  2.789
+  112.337,
+  2.8
+ ],
+ "Grab your board and run! It's all happening out there!": [
+  115.386,
+  2.493
+ ],
+ "Come on, last one in buys breakfast!": [
+  118.129,
+  1.863
+ ],
+ "Shark! Sit still. Do not splash.": [
+  120.242,
+  1.694
+ ],
+ "There's a fin behind you! Stay calm!": [
+  122.185,
+  1.942
+ ],
+ "Something's circling. Hands out of the water!": [
+  124.377,
+  2.186
+ ],
+ "It's coming! Push it away!": [
+  126.814,
+  1.293
+ ],
+ "Hands on its nose! Now!": [
+  128.357,
+  1.422
+ ],
+ "You just punched a shark! Are you crazy?": [
+  130.029,
+  1.966
+ ],
+ "It's leaving! You've got guts!": [
+  132.245,
+  1.385
+ ],
+ "Ha! It did not like that!": [
+  133.88,
+  1.313
+ ],
+ "It's gone. You can breathe now.": [
+  135.443,
+  1.445
+ ],
+ "Good. It got bored of you.": [
+  137.138,
+  1.249
+ ],
+ "It knocked you clean off! Get back on, quick!": [
+  138.636,
+  2.049
+ ],
+ "That was the shark! Are you all in one piece?": [
+  140.936,
+  2.043
+ ],
+ "Oh, that was close!": [
+  143.229,
+  1.054
+ ],
+ "You went right past it! I saw teeth!": [
+  144.533,
+  1.803
+ ],
+ "I could not look!": [
+  146.587,
+  0.961
+ ],
+ "Fin ahead! Go round it!": [
+  147.798,
+  1.248
+ ],
+ "Shark on the wave! Steer!": [
+  149.296,
+  1.316
+ ],
+ "That's the big one! Look at it!": [
+  150.862,
+  1.471
+ ],
+ "Oh, this one is a monster. Go!": [
+  152.583,
+  1.746
+ ],
+ "That's it! You're ready for the next level!": [
+  154.579,
+  1.765
+ ],
+ "Level up! It only gets better from here!": [
+  156.594,
+  1.977
+ ],
+ "Too easy for you! Let's make it harder.": [
+  158.821,
+  1.92
+ ],
+ "That's three in a row! Don't stop now!": [
+  160.991,
+  1.732
+ ],
+ "You're on fire! Keep it going!": [
+  162.973,
+  1.423
+ ],
+ "That was your last board. Deep breath, we go again.": [
+  164.646,
+  2.466
+ ],
+ "So close! Come on, one more try.": [
+  167.362,
+  1.626
  ],
  "Good dive! Right under it.": [
-  115.342,
-  1.294
+  169.239,
+  1.293
  ],
  "That's how you get out the back.": [
-  116.886,
-  1.321
+  170.781,
+  1.326
  ]
 }

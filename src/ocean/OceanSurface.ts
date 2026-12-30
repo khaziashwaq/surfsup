@@ -1,8 +1,11 @@
 import * as THREE from 'three'
+import { smoothstep } from '../core/math'
 import { FullQuad } from '../fx/FullQuad'
 import { shared } from '../world/light'
 import { LOOK, rgb } from '../world/looks'
 import { noiseMapGLSL } from '../world/noise'
+import { FIN, type Shark } from '../surf/Sharks'
+import { MAX_SHARKS } from '../world/shark'
 import type { OceanField } from './OceanField'
 import { noiseGLSL, sandGLSL } from './seabed'
 import { submerged } from './Underwater'
@@ -106,7 +109,7 @@ const fragmentShader = /* glsl */ `
   ${noiseMapGLSL}
   ${sandGLSL}
   uniform sampler2D uChop0; uniform sampler2D uChop1; uniform sampler2D uFoamTex; uniform sampler2D uFoamMap;
-  uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; uniform float uWake; // board: x, z, heading, visible
+  uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; uniform vec4 uSharks[MAX_SHARKS]; uniform vec3 uSwims[MAX_SHARKS]; uniform float uWake; // board: x, z, heading, visible
   uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform float uUnder;
   varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying float vRise; varying float vLip;
   void main() {
@@ -205,6 +208,25 @@ const fragmentShader = /* glsl */ `
     vec2 bl = vec2(bp.x * cs - bp.y * sn, bp.x * sn + bp.y * cs);
     float hull = length(bl / vec2(0.34, 1.25));
     dens = max(dens, uWake * (1.0 - smoothstep(0.0, 0.55, abs(hull - 1.05) + (vnoise(vGrid * 7.0) - 0.5) * 0.4)) * smoothstep(0.9, -0.2, bl.y) * 0.9);
+    // Sharks: the dark shape just under the surface, bending as it swims, and a thread of foam where the fin cuts through.
+    float shark = 0.0;
+    for (int i = 0; i < MAX_SHARKS; i++) {
+      vec4 k = uSharks[i]; vec3 m = uSwims[i]; // rest x, rest z, heading, how plain to see; tail beat, bend, fin out of the water
+      vec2 kp = vGrid - k.xy;
+      if (k.w <= 0.0 || dot(kp, kp) > 9.0) continue;
+      kp += N.xz * 0.35; // seen through a moving surface
+      float kc = cos(k.z), ks = sin(k.z);
+      vec2 q = vec2(kp.x * kc - kp.y * ks, kp.x * ks + kp.y * kc);
+      float t = clamp((1.85 - q.y) / 3.7, 0.0, 1.0); // nose to tail
+      q.x -= (0.03 + 0.24 * t * t) * sin(m.x - t * 4.2) + m.y * 0.5 * (t - 0.35) * abs(t - 0.35);
+      float girth = 0.31 * pow(sin(3.14159 * pow(t * 0.93 + 0.035, 0.62)), 0.8) * smoothstep(0.0, 0.05, t) + 0.01, side = abs(q.x);
+      float body = 1.0 - smoothstep(girth * 0.55, girth * 1.3 + 0.08, side);
+      float wing = smoothstep(0.0, 0.08, side) * (1.0 - smoothstep(0.52, 0.66, side)) * (1.0 - smoothstep(0.10, 0.24, abs(q.y - 0.72 + side * 0.85) - 0.10 * (1.0 - side)));
+      shark = max(shark, max(body, wing * 0.9) * step(abs(q.y), 1.9) * k.w);
+      float back = 0.05 - q.y; // behind the front of the fin
+      float vee = abs(side - 0.02 - 0.13 * max(back, 0.0) + (vnoise(vGrid * 9.0) - 0.5) * 0.08);
+      dens = max(dens, m.z * (1.0 - smoothstep(0.0, 0.06 + 0.05 * back, vee)) * smoothstep(-0.12, 0.02, back) * (1.0 - smoothstep(0.1, 1.7, back)) * 0.62);
+    }
     // Lace along the water's edge.
     float shoreZone = smoothstep(80.0, 99.0, vGrid.y);
     dens = max(dens, shoreZone * (1.0 - smoothstep(0.015, 0.075, depth)) * 0.85);
@@ -238,6 +260,7 @@ const fragmentShader = /* glsl */ `
     shadow = max(shadow, (1.0 - smoothstep(0.12, 0.42 + al * 0.05, across)) * 0.45 * (1.0 - al / 4.2) * smoothstep(0.0, 0.3, dot(Ng, L)));
     shadow *= uBoard.w;
     inner *= 1.0 - shadow * 0.8;
+    inner = mix(inner, vec3(0.018, 0.045, 0.055) * light, shark * (1.0 - milk * 0.7));
 
     if (uUnder > 0.5) {
       // From below. Straight up is a bright round window on the whole sky; beyond its edge the surface is a mirror of the deep.
@@ -321,6 +344,8 @@ export class Ocean {
       uFoamCenter: { value: this.centre },
       uSky: { value: sky },
       uBoard: { value: new THREE.Vector4() },
+      uSharks: { value: Array.from({ length: MAX_SHARKS }, () => new THREE.Vector4()) },
+      uSwims: { value: Array.from({ length: MAX_SHARKS }, () => new THREE.Vector3()) },
       uWake: { value: 0 },
       uUnder: submerged,
     }
@@ -365,7 +390,7 @@ export class Ocean {
     }
     this.mesh = new THREE.Mesh(
       geo,
-      new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: this.uniforms, side: THREE.DoubleSide, transparent: true }),
+      new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: this.uniforms, defines: { MAX_SHARKS }, side: THREE.DoubleSide, transparent: true }),
     )
     this.mesh.frustumCulled = false
     parent.add(this.mesh)
@@ -378,6 +403,19 @@ export class Ocean {
   get waves(): Record<string, THREE.IUniform> {
     const { uWaves, uTime, uSwells, uSwellTime, uSwellEye } = this.uniforms
     return { uWaves, uTime, uSwells, uSwellTime, uSwellEye }
+  }
+
+  /** What can be seen of the sharks from above. The water itself is drawn solid, so they are painted into it. */
+  sharks(all: Shark[]) {
+    const seen = this.uniforms.uSharks.value as THREE.Vector4[]
+    const swims = this.uniforms.uSwims.value as THREE.Vector3[]
+    seen.forEach((v, i) => {
+      const s = all[i]
+      if (!s) return void (v.w = 0)
+      const at = this.field.restAt(s.x, s.z)
+      v.set(at.x, at.z, s.heading, 0.85 * Math.exp(-Math.max(0, s.depth - 0.35) * 1.25))
+      swims[i].set(s.swim % (Math.PI * 2), s.bend, smoothstep(FIN, FIN - 0.18, s.depth) * smoothstep(0.6, 2, s.speed))
+    })
   }
 
   /** `time` drives ripples and foam; the waves themselves follow the simulation's own clock. */

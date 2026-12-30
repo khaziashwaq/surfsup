@@ -6,6 +6,7 @@ import type { Held, Press } from '../core/Input'
 import { quality, touch } from '../core/device'
 import { useGame, useProgress } from '../core/store'
 import { DARES, rankFor } from '../game/dares'
+import { levelAt } from '../game/levels'
 import { Meter, Scene } from '../game/Scene'
 import { Session } from '../game/Session'
 
@@ -31,7 +32,7 @@ export function App() {
           </Suspense>
         </Catch>
       </Canvas>
-      {phase === 'title' ? <Title loaded={loaded} failed={failed} start={() => session.start()} /> : <Hud />}
+      {phase === 'title' ? <Title loaded={loaded} failed={failed} start={() => session.start()} restart={() => session.restart()} /> : <Hud go={() => session.input.press('next')} />}
       {phase === 'playing' && touch && <TouchControls session={session} />}
       <Fade />
       <Stats text={stats} />
@@ -60,14 +61,16 @@ class Catch extends Component<{ onError: () => void; children: ReactNode }, { fa
 }
 
 const KEYS = [
-  ['W', 'hold to paddle'],
+  ['W', 'hold to run, then to paddle'],
   ['A D', 'steer'],
   ['S', 'turn to face the other way'],
-  ['Space', 'pop up, or dive under white water'],
+  ['Space', 'pop up, dive under white water, push a shark away'],
+  ['Enter', 'straight to the next wave'],
   ['Mouse', 'look around'],
 ]
 
-function Title({ loaded, failed, start }: { loaded: boolean; failed: boolean; start: () => void }) {
+function Title({ loaded, failed, start, restart }: { loaded: boolean; failed: boolean; start: () => void; restart: () => void }) {
+  const level = useProgress((s) => s.level)
   const percent = useLoading((s) => s.progress)
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -76,7 +79,7 @@ function Title({ loaded, failed, start }: { loaded: boolean; failed: boolean; st
   return (
     <main id="intro">
       <h1>Surfs Up</h1>
-      <p>Paddle out and wait for a wave. Turn for the beach, paddle as it reaches you, and pop up when it lifts you. Then ride along it, just ahead of the foam.</p>
+      <p>Run down the beach, paddle out and catch a wave. Every ride earns points. Each level has bigger waves, and before long you will not be alone out there.</p>
       <dl className="keys">
         {KEYS.map(([k, what]) => (
           <div key={k}>
@@ -86,19 +89,25 @@ function Title({ loaded, failed, start }: { loaded: boolean; failed: boolean; st
         ))}
       </dl>
       <button id="start" ref={button} disabled={!loaded} onClick={start}>
-        {failed ? 'Could not load. Refresh to try again' : loaded ? 'Paddle out' : `Getting the board… ${Math.round(percent)}%`}
+        {failed ? 'Could not load. Refresh to try again' : loaded ? (level > 1 ? `Level ${level}: ${levelAt(level).name}` : 'Go surfing') : `Getting the board… ${Math.round(percent)}%`}
       </button>
+      {loaded && level > 1 && <button id="again" onClick={restart}>Start from level 1</button>}
     </main>
   )
 }
 
-function Hud() {
-  const { hint, urgent, arms, speed, distance, result, toast, score, move, kai } = useGame((s) => s.hud)
+function Hud({ go }: { go: () => void }) {
+  const { hint, urgent, arms, speed, distance, result, toast, score, move, kai, level, name, points, need, boards, times, worth, banner, danger, next: ready } = useGame((s) => s.hud)
   const muted = useGame((s) => s.muted)
   const { best, heat, dares } = useProgress()
   const next = DARES.find((d) => !dares.includes(d.id))
   return (
     <div id="hud">
+      {danger > 0 && <div id="danger" className={danger > 1 ? 'near' : ''} />}
+      <div id="mark" hidden>
+        <svg viewBox="0 0 34 26" width="34" height="26" aria-hidden="true"><path d="M2 24C8 20 12 9 23 2C21 9 24 18 32 24Z" /></svg>
+        <span />
+      </div>
       <div id="hint" role="status" className={urgent ? 'urgent' : ''}>{toast || hint}</div>
       {arms !== undefined && (
         <div id="arms">
@@ -109,14 +118,21 @@ function Hud() {
       {speed !== undefined && (
         <div id="ride">
           <b>{(score ?? 0).toFixed(1)}</b>
+          <div className="worth">+{worth}{times > 1 && ` · streak ×${times}`}</div>
           <div>{speed} km/h · {distance} m</div>
         </div>
       )}
       {move && <div id="move" key={move}>{move}</div>}
       {kai && <div id="kai"><b>Kai</b> {kai}</div>}
       <div id="dare">
-        <div className="rank">{rankFor(dares.length)} <span>{dares.length} of {DARES.length}</span></div>
-        <div>{next ? next.text : 'Every dare done'}</div>
+        <div className="rank">Level {level} <span>{name}</span></div>
+        <div className="bar" role="progressbar" aria-label="Points to the next level" aria-valuenow={points} aria-valuemax={need}><i style={{ transform: `scaleX(${Math.min(1, points / need)})` }} /></div>
+        <div className="points">
+          <span>{points} / {need}</span>
+          {times > 1 && <span className="times">×{times}</span>}
+          {boards > 0 && <span className="boards" aria-label={`${boards} boards left`}>{[1, 2, 3].map((n) => <Board key={n} left={n <= boards} />)}</span>}
+        </div>
+        <div className="next">{next ? `Dare: ${next.text}` : `${rankFor(dares.length)}: every dare done`}</div>
       </div>
       <div id="best">
         {heat > 0 && <div>Best two waves {heat.toFixed(1)}</div>}
@@ -127,13 +143,32 @@ function Hud() {
         <div id="result">
           <b className="score">{result.score.toFixed(1)}</b>
           <div className="title">{result.title}</div>
+          <div className="worth">{result.points} points</div>
           <div>{result.stats}</div>
           {result.dare && <div className="note">Dare done: {result.dare}</div>}
           {result.note && <div className="note">{result.note}</div>}
         </div>
       )}
-      {!touch && <div id="help">C camera · E shaka · R back to the line-up · M sound</div>}
+      {banner && (
+        <div id="banner" className={banner.good ? 'good' : ''} key={banner.title} role="status">
+          <span>{banner.over}</span>
+          <b>{banner.title}</b>
+          <div>{banner.text}</div>
+        </div>
+      )}
+      {ready && <button id="next" onClick={go}>{ready}{!touch && <kbd>Enter</kbd>}</button>}
+      {!touch && <div id="help">C camera · E shaka · B beach · M sound</div>}
     </div>
+  )
+}
+
+/** One of his spare boards. */
+function Board({ left }: { left: boolean }) {
+  return (
+    <svg viewBox="0 0 10 28" width="9" height="25" className={left ? '' : 'gone'} aria-hidden="true">
+      <path d="M5 0.5C8 5 9.3 10 9.3 15.5C9.3 20 8.4 24.5 7 27.5H3C1.6 24.5 0.7 20 0.7 15.5C0.7 10 2 5 5 0.5Z" />
+      <path className="stripe" d="M1 12H9M0.8 15H9.2" />
+    </svg>
   )
 }
 
