@@ -10,7 +10,7 @@ import { Eyes } from './Eyes.ts'
 export const VIEWS = ['eyes', 'follow', 'channel'] as const
 export type View = (typeof VIEWS)[number]
 /** Seconds of standing up before the cut to his own eyes: long enough to see him do it. */
-export const SEEN = 1.25
+export const SEEN = 1.4
 /** Every shot from outside keeps at least this far from him, in metres. There is no zoom. */
 export const WIDE = 9
 type Shot = { offset: THREE.Vector3; look: THREE.Vector3; rate: number; fov: number }

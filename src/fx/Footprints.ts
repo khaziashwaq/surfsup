@@ -34,10 +34,10 @@ export class Footprints {
         void main() {
           vec2 p = (vUv - 0.5) * vec2(0.15, 0.32);
           float dent = sole(p), lit = sole(p + vec2(0.006, -0.009));
-          float dark = dent * 0.42 + max(dent - lit, 0.0) * 0.25, rim = max(lit - dent, 0.0) * 0.35;
+          float dark = dent * 0.6 + max(dent - lit, 0.0) * 0.3, rim = max(lit - dent, 0.0) * 0.45;
           float a = max(dark, rim) * vFresh;
           if (a < 0.01) discard;
-          gl_FragColor = vec4(mix(vec3(0.16, 0.11, 0.07), vec3(1.0, 0.86, 0.66), rim / max(dark + rim, 1e-3)), a);
+          gl_FragColor = vec4(mix(vec3(0.13, 0.085, 0.05), vec3(1.0, 0.86, 0.66), rim / max(dark + rim, 1e-3)), a);
         }`,
     })
     this.mesh = new THREE.InstancedMesh(flat, material, MANY)

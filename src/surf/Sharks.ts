@@ -226,7 +226,7 @@ export class Sharks {
           this.go(s, 'leave')
         }
       }
-      if (s.time > 7) this.go(s, 'leave')
+      if (s.time > 7 || !riding) this.go(s, 'leave')
     } else {
       want = to + Math.PI + s.way * 0.5
       speed = s.time < 1.6 ? 3.8 : 1.8

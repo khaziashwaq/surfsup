@@ -114,18 +114,18 @@ export const PRESS: Pose = {
 /** For an instant only his hands are on the board. The hips have shot up and both knees are coming through under them. */
 export const SPRING: Pose = {
   ...PRESS,
-  hips: [0.05, 0.66, -0.33], hipFront: [-0.32, -0.95, 0.5], hipUp: [0, 0.42, 1],
-  chestFront: [-0.12, -0.95, 0.5], chestUp: [0, 0.45, 1], look: [0, 0.1, 1],
+  hips: [0.04, 0.60, -0.36], hipFront: [-0.25, -1, 0.15], hipUp: [0, 0.1, 1],
+  chestFront: [-0.1, -1, 0.22], chestUp: [0, 0.22, 1], look: [0, 0.1, 1],
   footL: { pos: [0.08, 0.31, -0.22], knee: [-0.05, 0.2, 1], toes: [-0.45, -0.3, 1], sole: [0, 1, 0.3] },
   footR: { pos: [0.05, 0.33, -0.66], knee: [-0.5, -0.1, 0.9], toes: [-0.6, -0.6, 0.5], sole: [0.05, 0.8, 0.6] },
 }
 
 /** Both feet down, low over them, fingertips only now leaving the deck. */
 export const LAND: Pose = {
-  hips: [0.13, 0.46, -0.13], hipFront: [-0.8, -0.3, 0.6], hipUp: [-0.35, 0.85, 0.5],
-  chestFront: [-0.6, -0.7, 0.7], chestUp: [-0.4, 0.72, 0.68], look: [0, 0.08, 1],
-  handL: { pos: [0.02, 0.3, 0.55], elbow: [0.6, 0.2, -0.8], fingers: [-0.2, -0.45, 1], palm: [0, -1, -0.3], curl: LOOSE },
-  handR: { pos: [-0.38, 0.32, 0.12], elbow: [-0.3, 0.5, -1], fingers: [-0.4, -0.5, 0.8], palm: [0, -1, -0.2], curl: LOOSE },
+  hips: [0.13, 0.47, -0.16], hipFront: [-0.8, -0.35, 0.6], hipUp: [-0.3, 0.75, 0.6],
+  chestFront: [-0.5, -0.8, 0.6], chestUp: [-0.25, 0.62, 0.78], look: [0, 0.08, 1],
+  handL: { pos: [0.16, 0.17, 0.42], elbow: [0.6, 0.2, -0.8], fingers: [-0.2, -0.45, 1], palm: [0, -1, -0.3], curl: LOOSE },
+  handR: { pos: [-0.27, 0.17, 0.2], elbow: [-0.3, 0.5, -1], fingers: [-0.4, -0.5, 0.8], palm: [0, -1, -0.2], curl: LOOSE },
   footL: { pos: [0.06, 0.16, FRONT], knee: [-0.6, 0.4, 0.8], toes: [-0.7, 0, 0.7], sole: [0, 1, 0] },
   footR: { pos: [0.08, 0.16, REAR], knee: [-0.9, 0.2, 0.5], toes: [-0.95, 0, 0.2], sole: [0, 1, 0] },
   smile: 0,

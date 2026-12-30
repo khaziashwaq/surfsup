@@ -94,10 +94,11 @@ kbd { font: inherit; font-size: 13px; margin-left: 9px; padding: 1px 7px; border
 @media (pointer: coarse) {
   .keys { display: none; }
   #arms { bottom: 172px; }
-  #result { left: 16px; right: 16px; top: 9vh; bottom: auto; max-width: none; }
+  #result { left: 16px; right: 16px; top: 122px; bottom: auto; max-width: none; }
   #ride { bottom: 164px; right: 20px; }
   #next { bottom: 200px; }
-  #hud:has(#result) #banner { top: 38vh; }
+  #hud:has(#result) #banner { top: 318px; }
+  #hud:has(#banner) #kai { display: none; }
   .bar { width: 150px; }
   #dare .next { font-size: 13px; }
   #kai, #hud:has(#result) #kai { left: 50%; right: auto; margin: 0; transform: translateX(-50%); bottom: 296px; max-width: 84vw; }
