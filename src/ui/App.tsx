@@ -63,6 +63,8 @@ const KEYS = [
   ['Mouse', 'look around'],
 ]
 
+const HELP = [['C', 'camera'], ['E', 'shaka'], ['B', 'beach'], ['M', 'sound']]
+
 function Title({ loaded, failed, start, restart }: { loaded: boolean; failed: boolean; start: () => void; restart: () => void }) {
   const level = useProgress((s) => s.level)
   // Each batch of files starts its own count, so it can go back; what is shown never does.
@@ -116,8 +118,8 @@ function Hud({ go }: { go: () => void }) {
       {speed !== undefined && (
         <div id="ride">
           <b>{(score ?? 0).toFixed(1)}</b>
-          <div className="worth">+{worth}{times > 1 && ` · streak ×${times}`}</div>
-          <div>{speed} km/h · {distance} m</div>
+          <div className="worth">+{worth}{times > 1 && <span>streak ×{times}</span>}</div>
+          <div className="now"><span>{speed} km/h</span><span>{distance} m</span></div>
         </div>
       )}
       {move && <div id="move" key={move}>{move}</div>}
@@ -141,7 +143,7 @@ function Hud({ go }: { go: () => void }) {
         <div id="result">
           <b className="score">{result.score.toFixed(1)}</b>
           <div className="title">{result.title}</div>
-          <div className="worth">{result.points} points</div>
+          <div className="worth">{result.points}</div>
           <div>{result.stats}</div>
           {result.dare && <div className="note">Dare done: {result.dare}</div>}
           {result.note && <div className="note">{result.note}</div>}
@@ -155,7 +157,7 @@ function Hud({ go }: { go: () => void }) {
         </div>
       )}
       {ready && <button id="next" onClick={go}>{ready}{!touch && <kbd>Enter</kbd>}</button>}
-      {!touch && <div id="help">C camera · E shaka · B beach · M sound</div>}
+      {!touch && <div id="help">{HELP.map(([k, what]) => <span key={k}><kbd>{k}</kbd>{what}</span>)}</div>}
     </div>
   )
 }
@@ -170,9 +172,14 @@ function Board({ left }: { left: boolean }) {
   )
 }
 
+/** Drawn, because phones show the arrow letters as emoji. */
+function Arrow({ right }: { right?: boolean }) {
+  return <svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d={right ? 'M5 2.5L17 10L5 17.5Z' : 'M15 2.5L3 10L15 17.5Z'} fill="currentColor" /></svg>
+}
+
 function TouchControls({ session }: { session: Session }) {
   const { input } = session
-  const button = (label: string, name: string, act: { hold?: Held; press?: Press }) => {
+  const button = (label: ReactNode, name: string, act: { hold?: Held; press?: Press }) => {
     const up = () => act.hold && input.hold(act.hold, false)
     return (
       <button
@@ -191,8 +198,8 @@ function TouchControls({ session }: { session: Session }) {
   return (
     <div id="touch">
       <div>
-        {button('◀', 'Steer left', { hold: 'left' })}
-        {button('▶', 'Steer right', { hold: 'right' })}
+        {button(<Arrow />, 'Steer left', { hold: 'left' })}
+        {button(<Arrow right />, 'Steer right', { hold: 'right' })}
       </div>
       <div>
         {button('🤙', 'Throw a shaka', { press: 'shaka' })}

@@ -42,6 +42,9 @@ const PHOTOS = ['foam.webp', HIS + 'face.webp', 'face-relief.webp', HIS + 'skin.
 const GROUND = ['sand.jpg', 'sand-wet.jpg', 'land-light.webp', 'canopy.webp', 'canopy-tone.webp', 'cliff.webp', 'ledges.webp', 'creeper.webp', 'trees.webp', 'trees-tilt.webp', 'bark.webp'].map(file)
 const PROPS = ['rocks.glb', 'trunk-a.glb', 'trunk-b.glb', 'branches.glb', 'coral.glb'].map(file)
 
+/** The name on his board is painted once, so its lettering has to be here first. Without it he rides with plain letters. */
+const lettering = Promise.all(['italic 800 54px "Archivo Wide"', '600 17px Archivo'].map((f) => document.fonts.load(f))).catch(() => [])
+
 /** Loads everything first, so that nothing below is ever built twice. */
 export function Scene({ session }: With) {
   const [foam, face, faceRelief, body, pores, suit = null] = useLoader(THREE.TextureLoader, PHOTOS)
@@ -52,6 +55,7 @@ export function Scene({ session }: With) {
   const data = JSON.parse(useLoader(THREE.FileLoader, file(HIS + 'surfer.json')) as string) as SurferData
   const [works] = useState<Works>({})
   use(landReady)
+  use(lettering)
   return (
     <>
       <Clock session={session} />

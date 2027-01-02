@@ -126,6 +126,7 @@ Files in `public/` are made by the scripts in `tools/`.
   [waves](https://freesound.org/people/Luftrum/sounds/48412/) by Luftrum, CC BY; and, all CC0,
   [running water](https://freesound.org/people/gluckose/sounds/333987/) by gluckose, [wind](https://freesound.org/people/felix.blume/sounds/217506/) by felix.blume,
   [water on a hull](https://freesound.org/people/Falcet/sounds/439365/) by Falcet and [birds](https://freesound.org/people/kvgarlic/sounds/156826/) by kvgarlic
+- Lettering: [Archivo](https://github.com/Omnibus-Type/Archivo) by the Archivo Project Authors, SIL Open Font License 1.1 (`src/ui/fonts/OFL.txt`), trimmed to what the game shows by `tools/build-fonts.py`
 - From [Poly Haven](https://polyhaven.com), all CC0: sand [Sand 02](https://polyhaven.com/a/sand_02) and [Damp Beach Sand 02](https://polyhaven.com/a/damp_beach_sand_02),
   cliffs [Aerial Rocks 02](https://polyhaven.com/a/aerial_rocks_02) and [Cliff Side](https://polyhaven.com/a/cliff_side),
   creepers [Brown Mud Leaves 01](https://polyhaven.com/a/brown_mud_leaves_01), palm bark [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark),

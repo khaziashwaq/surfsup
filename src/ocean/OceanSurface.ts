@@ -153,7 +153,7 @@ const fragmentShader = /* glsl */ `
       float u = vGrid.y - w.x;
       if (w.w <= 0.0 || abs(u) > 24.0) continue;
       float d = openFace(w, vGrid.x);
-      float broke = 1.0 - smoothstep(-9.5, -5.5, d);
+      float broke = 1.0 - smoothstep(-9.5, -5.5, d + (vnoise(vGrid * 0.31 + 11.0) - 0.5) * 6.0 + (lumps - 0.5) * 2.4);
       whiteFront = max(whiteFront, broke * smoothstep(-5.5, -1.2, u + (lumps - 0.5) * 3.0) * (1.0 - smoothstep(0.7, 1.5, (u + (lumps - 0.5) * 1.6) / w.w)));
       dens = max(dens, (1.0 - edge) * broke * smoothstep(-16.0, 0.0, u) * step(u, 2.5) * 0.8);
       // The falling curtain streaks white; its leading edge is always broken up.
@@ -333,9 +333,11 @@ export class Ocean {
         vec2 q = uv + stir;
         float f = max(q.x, q.y) < 1.0 && min(q.x, q.y) > 0.0 ? texture2D(uPrev, q).r : 0.0;
         f = max(0.0, f * exp(-uDt * 0.10) - uDt * 0.018);
+        float ragged = (vnoise(g * 0.31 + 11.0) - 0.5) * 6.0 + (vnoise(g * 1.1) - 0.5) * 2.4; // white water spills further here than there
         for (int i = 0; i < ${MAX_WAVES}; i++) {
           vec4 w = uWaves[i]; if (w.w <= 0.0) continue;
           float d = openFace(w, g.x), u = g.y - w.x;
+          d += ragged;
           float turb = (1.0 - smoothstep(-9.5, -5.5, d)) * smoothstep(-2.4, -0.8, u) * (1.0 - smoothstep(1.0, 2.6, u));
           f = max(f, turb * (0.62 + 0.36 * vnoise(g * 0.7)));
         }

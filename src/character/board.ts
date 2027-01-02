@@ -88,9 +88,9 @@ function artwork() {
   g.scale(-1, 1)
   g.textAlign = 'center'
   g.fillStyle = '#0f5a63'
-  g.font = 'italic 800 58px Inter, "Helvetica Neue", Arial, sans-serif'
+  g.font = 'italic 800 54px "Archivo Wide", Arial, sans-serif'
   g.fillText('Surfs Up', 0, 0)
-  g.font = '600 17px Inter, "Helvetica Neue", Arial, sans-serif'
+  g.font = '600 17px Archivo, Arial, sans-serif'
   g.fillText('H A N D  S H A P E D   8 \u2032 0 \u2033', 0, 30)
   g.restore()
   for (let i = 0; i < 5200; i++) {

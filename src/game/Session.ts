@@ -322,7 +322,7 @@ export class Session {
     const note = record ? `Your best two waves yet: ${heat.toFixed(1)}` : longest ? 'Your longest ride yet' : ''
     const { won, times, doubled, up, out } = this.campaign.ride(card.score, this.bomb, fell)
     const how = [times > 1 ? `streak ×${times}` : '', doubled ? 'giant ×2' : '', fell ? 'fell' : ''].filter(Boolean).join(', ')
-    this.result = { card: { title, stats: parts.join(' · '), note, score: card.score, dare, points: `+${won}${how ? ` (${how})` : ''}` }, until: this.time + 9 }
+    this.result = { card: { title, stats: parts.join(', '), note, score: card.score, dare, points: `+${won} points${how ? ` (${how})` : ''}` }, until: this.time + 9 }
     if (out) this.lost()
     else if (!this.levelled(up) && !fell) this.campaign.streak === 3 ? this.later.push({ cue: 'streak', at: this.time + 0.7 }) : this.judgeAloud(card)
   }
