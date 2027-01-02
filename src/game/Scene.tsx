@@ -156,7 +156,7 @@ function Sea({ session, foam, works }: With & { works: Works; foam: THREE.Textur
     ocean.update(gl, session.dt, session.time, { x: centre.x, z: focus.current }, {
       x: centre.x, z: centre.z, heading: surf.heading,
       visible: playing && mode !== 'wipeout' && mode !== 'wade' ? 1 - surf.dive : 0,
-      trail: playing && mode === 'stand' && !surf.aloft ? 0.7 + 0.3 * Math.abs(surf.turn) : 0,
+      trail: playing && mode === 'stand' && !surf.aloft ? 0.48 + 0.42 * Math.abs(surf.turn) : 0,
       splash: playing && mode === 'wipeout' ? Math.max(0, 0.9 - surf.modeTime) : 0,
     })
   }, Phase.ocean)

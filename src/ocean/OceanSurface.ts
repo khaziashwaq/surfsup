@@ -98,7 +98,9 @@ const fragmentShader = /* glsl */ `
     }
     vec3 Tx = normalize(vec3(Ng.y, -Ng.x, 0.0)), Tz = cross(Tx, Ng);
     vec3 N = normalize(Ng - Tx * slope.x - Tz * slope.y);
-    // Detail lost to distance becomes roughness, so far water shimmers instead of flickering.
+    // Detail lost to distance becomes roughness, so far water shimmers instead of flickering. So does any tilt that changes within one dot of the picture.
+    vec2 sx = dFdx(slope), sy = dFdy(slope);
+    lost += min(0.30 * (dot(sx, sx) + dot(sy, sy)), 0.03);
     float rough2 = 0.0005 + lost, rough = sqrt(rough2);
     // Of all the small tilts too far off to see, the ones turned this way fill more of the view.
     N = normalize(N + vec3(V.x, 0.0, V.z) * rough * 0.9 * (1.0 - smoothstep(0.0, 0.5, V.y)));
@@ -210,7 +212,7 @@ const fragmentShader = /* glsl */ `
       foam = max(foam, smoothstep(0.78, 1.08, dens));
     }
     // Round every patch lies a skin of fine bubbles, too thin to be white.
-    if (dens > 0.004) foam = max(foam, 0.20 * smoothstep(0.02, 0.5, dens) * smoothstep(1.0 - dens * 1.9, 1.1, lace) * (1.0 - smoothstep(30.0, 90.0, dist)));
+    if (dens > 0.004) foam = max(foam, 0.36 * smoothstep(0.02, 0.45, dens) * smoothstep(1.0 - dens * 2.3, 1.15, lace) * (1.0 - smoothstep(30.0, 90.0, dist)));
     // Air bubbles under and around the foam turn the water milky.
     float milk = clamp(laid * 0.75 + whiteFront, 0.0, 1.0) * (1.0 - foam * 0.5);
     inner = mix(inner, vec3(0.13, 0.27, 0.26) * light, milk * 0.55);
@@ -268,6 +270,9 @@ const fragmentShader = /* glsl */ `
       }
       // Light bounces about inside until it is nearly white, so its shade is pale and only faintly blue.
       vec3 fc = vec3(0.93, 0.95, 0.95) * (uSunCol * (wrap * 0.36 + 0.10 * through) + vec3(0.47, 0.52, 0.56) * (0.86 + 0.35 * Nf.y) * fold);
+      // Deep froth glows; where it is a few bubbles thick it greys over the dark water under it.
+      float fine = textureGrad(uFoamTex, TURN1 * fg * 1.9, TURN1 * gx * 1.9, TURN1 * gy * 1.9).b;
+      fc *= mix(mix(0.60, 1.0, fine), 1.0, smoothstep(0.35, 1.0, froth + whiteFront)) * mix(1.0, 0.90 + 0.2 * fine, 1.0 - smoothstep(10.0, 40.0, dist));
       // Thin froth lets the water's own colour through.
       fc = mix(fc * vec3(0.70, 0.92, 0.95), fc, smoothstep(0.0, 0.7, max(froth, dens - 0.35)));
       fc *= mix(0.80, 1.08, smoothstep(0.1, 0.9, lace)) * mix(1.0, 0.82 + 0.3 * tex, whiteFront);

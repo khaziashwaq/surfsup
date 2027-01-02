@@ -1,4 +1,4 @@
-import { G, clamp, damp, lerp, smoothstep, type Vec3 } from '../core/math.ts'
+import { G, clamp, damp, hypot, lerp, smoothstep, type Vec3 } from '../core/math.ts'
 import type { OceanSampler } from '../ocean/types.ts'
 import { Bones, type Bone, type Link } from './Bones.ts'
 import { BODY, BRACE, COVER, ELBOW, REACH, SITBACK, conj, fromVector, mul, swim, toVector, tread, turn, type Part, type Quat } from './body.ts'
@@ -43,13 +43,13 @@ const vec = (x = 0, y = 0, z = 0): Vec3 => ({ x, y, z })
 const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => ({ x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k })
 const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z
-const long = (a: Vec3) => Math.hypot(a.x, a.y, a.z)
+const long = (a: Vec3) => hypot(a.x, a.y, a.z)
 const unit = (a: Vec3): Vec3 => { const n = long(a) || 1; return { x: a.x / n, y: a.y / n, z: a.z / n } }
 const cross = (a: Vec3, b: Vec3): Vec3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x })
 const blend = (a: Quat, b: Quat, t: number): Quat => {
   const s = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -t : t
   const q = { x: a.x * (1 - t) + b.x * s, y: a.y * (1 - t) + b.y * s, z: a.z * (1 - t) + b.z * s, w: a.w * (1 - t) + b.w * s }
-  const n = 1 / Math.hypot(q.x, q.y, q.z, q.w)
+  const n = 1 / hypot(q.x, q.y, q.z, q.w)
   return { x: q.x * n, y: q.y * n, z: q.z * n, w: q.w * n }
 }
 /** Shortens a vector to this length if it is longer. */
@@ -212,9 +212,19 @@ export class Rider implements LooseBodies {
   /** Moves on by one step while he is in charge of himself. */
   carry(surf: SurfPhysics, dt: number) {
     if (dt <= 0) return
+    const { x, y, z } = this.deck.v
     this.support(surf, dt)
     if (this.fresh || !this.aim) return
     const { aim, was, deck, bones } = this
+    if (surf.aloft) {
+      // The lip throws him and the board alike. Only their weight is left out here; he feels that by himself.
+      const { v } = bones.links[0]
+      v.x += deck.v.x - x
+      v.y += deck.v.y - y + G * dt
+      v.z += deck.v.z - z
+      bones.settle()
+    }
+    this.flying = surf.aloft
     this.since += dt
     const t = Math.min(1, this.since / this.span)
     const moving = this.since <= this.span * 1.5 ? 1 / this.span : 0
@@ -258,7 +268,7 @@ export class Rider implements LooseBodies {
     const standing = mode === 'stand' || mode === 'done'
     const prone = mode === 'prone'
     const afoot = mode === 'wade'
-    const jump = Math.hypot(surf.x - deck.at.x, surf.z - deck.at.z) > 2.5
+    const jump = hypot(surf.x - deck.at.x, surf.z - deck.at.z) > 2.5
     const from = this.loose ? this.plank.links[0] : undefined
     this.mode = mode
     const e = 0.55
@@ -343,6 +353,7 @@ export class Rider implements LooseBodies {
     this.load = lerp(this.load, long(vec(this.pull.x, this.pull.y + G, this.pull.z)) / G, damp(12, dt))
   }
 
+  private flying = false
   private soar(surf: SurfPhysics) {
     const fast = Math.max(surf.speed, 2)
     const drop = clamp(-surf.vy / fast, -0.5, 0.55) // how steeply he is going down
@@ -393,7 +404,8 @@ export class Rider implements LooseBodies {
       if (onFeet) {
         // Feet can only push, and only slide so far before they slip. Hands on the rails and a belly on the wax hold him down as well.
         const lie = lerp(was.lying, aim.lying, t)
-        const push = clamp(dot(f, normal), -900 * Math.max(0.6 * hands, lie), LEGS * aim.effort)
+        // In the air there is nothing to push against, so he hooks his toes and keeps the board under him.
+        const push = clamp(dot(f, normal), -900 * Math.max(0.6 * hands, lie, this.flying ? 1 : 0), LEGS * aim.effort)
         const side = add(f, normal, -dot(f, normal))
         const grip = Math.min(1, (WAX * Math.max(push, 0.35 * bones.mass * G) + 900 * Math.max(0.6 * hands, lie)) / Math.max(long(side), 1))
         const hold = Math.max(feet, 0.9 * hands, lie)
@@ -424,7 +436,7 @@ export class Rider implements LooseBodies {
       const p = this.byBone[e]
       const h = out(was.ends[e], aim.ends[e])
       const foot = e.endsWith('Foot')
-      this.hold(p.link, vec(), h.at, h.v, (foot ? 9 : 4) * on, foot ? 55 : 38, (foot ? 2600 : 700) * on, dt, 0)
+      this.hold(p.link, vec(), h.at, h.v, (foot ? 9 : 4) * on, foot ? (this.flying ? 75 : 55) : 38, (foot ? (this.flying ? 4500 : 2600) : 700) * on, dt, 0)
       if (foot) this.steer(p.link, mul(deck.rot, blend(was.turns[e], aim.turns[e], t)), deck.w, 0.12 * on, 40, 90 * on, dt)
     }
   }
@@ -437,7 +449,7 @@ export class Rider implements LooseBodies {
     const x = kp * (to.x - l.at.x - s.x) + g * (v.x - now.x)
     const y = kp * (to.y - l.at.y - s.y) + g * (v.y - now.y) + lift
     const z = kp * (to.z - l.at.z - s.z) + g * (v.z - now.z)
-    const k = Math.min(1, most / Math.max(Math.hypot(x, y, z), 1e-6))
+    const k = Math.min(1, most / Math.max(hypot(x, y, z), 1e-6))
     this.bones.push(l, s, x * k, y * k, z * k, dt * g * k)
   }
 
@@ -449,7 +461,7 @@ export class Rider implements LooseBodies {
     const x = kp * e.x + g * (w.x - l.w.x)
     const y = kp * e.y + g * (w.y - l.w.y)
     const z = kp * e.z + g * (w.z - l.w.z)
-    const k = Math.min(1, most / Math.max(Math.hypot(x, y, z), 1e-6))
+    const k = Math.min(1, most / Math.max(hypot(x, y, z), 1e-6))
     this.bones.twist(l, x * k, y * k, z * k, dt * g * k)
   }
 
@@ -789,7 +801,7 @@ export class Rider implements LooseBodies {
       if (wet > 0.35 && p.wet <= 0.35) {
         const { at, v } = p.link
         const m = turn(p.mid, p.link.rot)
-        const speed = Math.hypot(v.x * 0.5, v.y, v.z * 0.5)
+        const speed = hypot(v.x * 0.5, v.y, v.z * 0.5)
         if (this.loose && v.y < -0.8 && this.splashes.length < 40) this.splashes.push({ x: at.x + m.x, y: at.y + m.y, z: at.z + m.z, speed, size: p.part.radius })
       }
       p.wet = wet
@@ -814,7 +826,7 @@ export class Rider implements LooseBodies {
     const ux = f.x * calm + churn * (Math.sin(z * 2.1 + t) + 0.3 * Math.sin(y * 6.3 - t * 1.7 + z * 4.1)) - v.x
     const uy = f.y * calm + churn * (Math.sin(x * 1.9 - t * 1.3 + 2) + 0.3 * Math.sin(z * 5.7 + t * 2.1) - plunge) - v.y
     const uz = f.z * calm + churn * (0.6 * Math.sin(y * 2.3 + t * 0.8 + 4) + 0.3 * Math.sin(x * 6.1 + t * 1.9 + 1)) - v.z
-    const k = 0.5 * WATER * 1.1 * f.area * (0.35 + Math.hypot(ux, uy, uz)) * wet
+    const k = 0.5 * WATER * 1.1 * f.area * (0.35 + hypot(ux, uy, uz)) * wet
     // Water has to be shoved aside before a limb can move, which makes it heavier to swing about.
     const aside = 0.7 * WATER * f.volume * wet
     bones.push(l, s, k * ux, k * uy + WATER * G * f.volume * lift * wet, k * uz, dt * k + aside)

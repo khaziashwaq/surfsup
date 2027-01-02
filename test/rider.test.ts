@@ -138,6 +138,32 @@ for (const who of [1, 4, 6]) {
   })
 }
 
+test('jumping off the lip, he and the board fly together and his feet stay on it', () => {
+  const m = man(1, 0.6)
+  const { surf: s, rider } = m
+  let up = false
+  let flown = 0
+  let off = 0
+  for (let i = 0; i < 60 * 60 && s.mode !== 'wipeout' && flown < 2.5; i++) {
+    const w = s.wave
+    const high = w ? w.ahead / (w.size / 2) : 0
+    if (s.mode === 'stand' && !s.aloft && !up && s.modeTime > 1.5 && high > 2.6 && s.speed > 6.5) up = true
+    if (up && high < -0.3) up = false
+    const input = rides(m, (side) => side * (s.aloft ? 0.9 : up ? 2.1 : 0.55))
+    m.step(up && high < 1.6 && !s.aloft ? { ...input, pop: true } : input)
+    if (!s.aloft) continue
+    flown += 1 / 60
+    for (const b of ['LeftFoot', 'RightFoot'] as const) {
+      const { at } = rider.where(b)
+      const want = turn(m.rig.position(b), rider.deck.rot)
+      off = Math.max(off, Math.hypot(at.x - rider.deck.at.x - want.x, at.y - rider.deck.at.y - want.y, at.z - rider.deck.at.z - want.z))
+    }
+  }
+  assert.ok(flown > 1.5, `in the air for only ${flown.toFixed(1)} s`)
+  assert.ok(off < 0.08, `a foot came ${off.toFixed(2)} m away from the board`)
+  sound(m)
+})
+
 test('a fall keeps his momentum, takes him under, and brings him back to his board', () => {
   const m = man()
   for (let i = 0; i < 60 * 60 && m.surf.mode !== 'wipeout'; i++) m.step(rides(m, () => 0))

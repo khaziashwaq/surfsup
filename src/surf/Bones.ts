@@ -1,4 +1,4 @@
-import { G, type Vec3 } from '../core/math.ts'
+import { G, hypot, type Vec3 } from '../core/math.ts'
 import { fromVector, mul, turn, type Quat } from './body.ts'
 
 type Mat = Float64Array // 3x3, row by row
@@ -170,7 +170,7 @@ export class Bones {
       const x = l.pull.x - l.give * (l.al.x - p.al.x)
       const y = l.pull.y - l.give * (l.al.y - p.al.y)
       const z = l.pull.z - l.give * (l.al.z - p.al.z)
-      const n = Math.hypot(x, y, z)
+      const n = hypot(x, y, z)
       l.effort = Math.min(n, l.most)
       if (n <= l.most) continue
       weak = true
@@ -193,7 +193,7 @@ export class Bones {
     for (const l of links) {
       set(l.w, l.w.x + l.al.x * dt, l.w.y + l.al.y * dt, l.w.z + l.al.z * dt)
       const q = mul(fromVector({ x: l.w.x * dt, y: l.w.y * dt, z: l.w.z * dt }), l.rot)
-      const k = 1 / Math.hypot(q.x, q.y, q.z, q.w)
+      const k = 1 / hypot(q.x, q.y, q.z, q.w)
       l.rot = { x: q.x * k, y: q.y * k, z: q.z * k, w: q.w * k }
       if (l.up >= 0) continue
       set(l.v, l.v.x + l.a.x * dt, l.v.y + l.a.y * dt, l.v.z + l.a.z * dt)

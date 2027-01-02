@@ -1,4 +1,6 @@
 export const G = 9.81
+/** Math.hypot, without the rubbish it leaves behind and several times as fast. */
+export const hypot = (x: number, y: number, z = 0, w = 0) => Math.sqrt(x * x + y * y + z * z + w * w)
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 export const smoothstep = (a: number, b: number, v: number) => {

@@ -1,4 +1,4 @@
-import type { Vec3 } from '../core/math.ts'
+import { hypot, type Vec3 } from '../core/math.ts'
 
 /** Rotations as [x, y, z, w]; joint angles as rotation vectors: an axis times how far round it, in radians. */
 export type Quat = { x: number; y: number; z: number; w: number }
@@ -131,12 +131,12 @@ export function turn(p: Vec3, q: Quat): Vec3 {
 }
 export function toVector(q: Quat): Vec3 {
   const s = q.w < 0 ? -1 : 1
-  const n = Math.hypot(q.x, q.y, q.z)
+  const n = hypot(q.x, q.y, q.z)
   const k = n < 1e-7 ? 2 * s : (2 * s * Math.atan2(n, Math.abs(q.w))) / n
   return { x: q.x * k, y: q.y * k, z: q.z * k }
 }
 export function fromVector(r: Vec3): Quat {
-  const a = Math.hypot(r.x, r.y, r.z)
+  const a = hypot(r.x, r.y, r.z)
   const k = a < 1e-7 ? 0.5 : Math.sin(a / 2) / a
   return { x: r.x * k, y: r.y * k, z: r.z * k, w: Math.cos(a / 2) }
 }

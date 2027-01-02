@@ -45,32 +45,23 @@ type Moving = number | Moving[] | { [k: string]: Moving }
 export class Springs {
   private v: Moving | undefined
   step(pose: Pose, target: Pose, dt: number, rate: number): Pose {
-    this.v ??= still(pose as unknown as Moving)
+    const v = (this.v ??= still(pose as unknown as Moving)) as Record<string, Moving>
     const n = Math.max(1, Math.ceil(dt * rate * 5))
-    for (let i = 0; i < n; i++) {
-      const out: Record<string, unknown> = {}
-      const v = this.v as Record<string, Moving>
-      for (const k in pose) {
-        const [f, z] = FEEL[k]
-        const [x, vel] = spring((pose as never)[k], v[k], (target as never)[k], dt / n, rate * f, z)
-        out[k] = x
-        v[k] = vel
-      }
-      pose = out as Pose
-    }
-    return pose
+    const now = mix(pose, pose, 0) // a copy, then moved in place
+    for (let i = 0; i < n; i++) for (const k in now) spring(now as never, v, target as never, k, dt / n, rate * FEEL[k][0], FEEL[k][1])
+    return now
   }
 }
 const still = (a: Moving): Moving =>
   typeof a === 'number' ? 0 : Array.isArray(a) ? a.map(still) : Object.fromEntries(Object.entries(a).map(([k, b]) => [k, still(b)]))
-function spring(x: Moving, v: Moving, to: Moving, dt: number, w: number, z: number): [Moving, Moving] {
-  if (typeof x === 'number') {
-    const vel = ((v as number) + w * w * ((to as number) - x) * dt) / (1 + 2 * z * w * dt)
-    return [x + vel * dt, vel]
-  }
-  const pairs = Object.keys(x).map((k) => [k, spring((x as never)[k], (v as never)[k], (to as never)[k], dt, w, z)] as const)
-  if (Array.isArray(x)) return [pairs.map(([, p]) => p[0]), pairs.map(([, p]) => p[1])]
-  return [Object.fromEntries(pairs.map(([k, p]) => [k, p[0]])), Object.fromEntries(pairs.map(([k, p]) => [k, p[1]]))]
+type Parts = Record<string, Moving>
+function spring(x: Parts, v: Parts, to: Parts, k: string, dt: number, w: number, z: number) {
+  const at = x[k]
+  if (typeof at === 'number') {
+    const vel = ((v[k] as number) + w * w * ((to[k] as number) - at) * dt) / (1 + 2 * z * w * dt)
+    v[k] = vel
+    x[k] = at + vel * dt
+  } else for (const j in at) spring(at as Parts, v[k] as Parts, to[k] as Parts, j, dt, w, z)
 }
 
 const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']
