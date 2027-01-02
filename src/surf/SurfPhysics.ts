@@ -161,6 +161,7 @@ export class SurfPhysics {
     this.mode = mode
     this.modeTime = this.catchTimer = this.steepTimer = this.slowTimer = this.eager = 0
     this.paddling = this.inBarrel = this.aloft = false
+    this.settling = 0
     this.vy = 0
     if (mode !== 'stand') {
       this.caught = false
@@ -281,6 +282,7 @@ export class SurfPhysics {
     if (hard > SLAM) return this.wipeout('Too flat. Come down with the slope of the wave.', 'balance')
     if (air.time > 0.22 && off > ASKEW) return this.wipeout('Landed sideways. Point the board where you are going.', 'balance')
     // His knees take it, but it costs him a little speed.
+    this.settling = 0.35 * smoothstep(0.15, 0.5, air.time)
     const keep = 1 - 0.028 * clamp(hard - 1.5, 0, 6)
     this.vx *= keep
     this.vz *= keep
@@ -291,6 +293,8 @@ export class SurfPhysics {
     this.setMode(this.bottom < WADE[0] ? 'wade' : 'sit')
     if (this.z > 25 && this.facing > -0.2) this.swing(Math.PI)
   }
+
+  private settling = 0 // seconds until the board is on its rail again
 
   private swing(to: number) {
     this.spinning = true
@@ -532,7 +536,10 @@ export class SurfPhysics {
     }
     this.ready = input.pop ? READY : Math.max(0, this.ready - dt)
     // Light on his toes: the board starts to come round at once, and tighter the faster the water goes past the fins.
-    this.turn = lerp(this.turn, input.steer, damp(Math.abs(input.steer) > Math.abs(this.turn) ? 11 : 8, dt))
+    // Fresh out of the air it lands on its flat, and needs a moment before it is on its rail.
+    this.settling = Math.max(0, this.settling - dt)
+    const steer = input.steer * (1 - 0.8 * smoothstep(0, 0.35, this.settling))
+    this.turn = lerp(this.turn, steer, damp(Math.abs(steer) > Math.abs(this.turn) ? 11 : 8, dt))
     this.heading += this.turn * lerp(1.45, 1.85, smoothstep(2.5, 7, this.speed)) * dt
     this.trim = lerp(this.trim, input.stall ? -1 : input.paddle ? 1 : 0, damp(5, dt))
     this.glide(dt, 0, 0.17 - 0.05 * Math.max(0, this.trim) + 0.45 * Math.max(0, -this.trim), 0.03, 7)

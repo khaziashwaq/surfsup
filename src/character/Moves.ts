@@ -212,11 +212,11 @@ export class Moves {
     const p = mix(RIDE, BARREL, this.crouch)
     const drift = Math.sin(time * 1.1) * 0.6 + Math.sin(time * 1.9 + 1) * 0.4 // weight creeping between the feet
     const to = (a: V3, x: number, y: number, z = 0): V3 => [a[0] + x, a[1] + y, a[2] + z]
-    const f = this.flying
+    const f = Math.max(this.flying, this.landing) // arms out for balance, until he has it
     const still: Pose = {
       ...p,
       hips: to(p.hips, s * 0.03, 0, drift * 0.02 + surf.trim * 0.14), hipFront: to(p.hipFront, heel * 0.25, 0, s * 0.35),
-      chestUp: to(p.chestUp, s * 0.12, 0, 0),
+      chestUp: to(p.chestUp, heel * 0.12 + toe * 0.5, 0, 0), // on his toes he drives with his knees and keeps his chest open
       chestFront: to(p.chestFront, heel * 0.6 - toe * 0.1, -toe * 0.2, s * 0.35),
       // Eyes go first; the body follows them round the turn.
       look: to(p.look, s * 0.8, -0.04 - toe * 0.1),
