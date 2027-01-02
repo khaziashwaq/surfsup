@@ -14,7 +14,7 @@ declare const __COMMIT__: string
 
 export function App() {
   const [session] = useState(() => new Session())
-  const [loaded, setLoaded] = useState(false)
+  const loaded = useGame((s) => s.ready)
   const [failed, setFailed] = useState(false)
   const phase = useGame((s) => s.phase)
   const stats = useRef<HTMLPreElement>(null)
@@ -28,22 +28,16 @@ export function App() {
           <Suspense fallback={null}>
             <Scene session={session} />
             <Meter show={(text) => stats.current && (stats.current.textContent = text)} />
-            <Mounted then={() => setLoaded(true)} />
           </Suspense>
         </Catch>
       </Canvas>
+      <div id="cover" className={loaded ? 'gone' : ''} />
       {phase === 'title' ? <Title loaded={loaded} failed={failed} start={() => session.start()} restart={() => session.restart()} /> : <Hud go={() => session.input.press('next')} />}
       {phase === 'playing' && touch && <TouchControls session={session} />}
       <Fade />
       <Stats text={stats} />
-      <div id="build">surfs up {__COMMIT__}</div>
     </>
   )
-}
-
-function Mounted({ then }: { then: () => void }) {
-  useEffect(then, []) // eslint-disable-line
-  return null
 }
 
 class Catch extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
@@ -64,20 +58,23 @@ const KEYS = [
   ['W', 'hold to run, then to paddle'],
   ['A D', 'steer'],
   ['S', 'turn to face the other way'],
-  ['Space', 'pop up, dive under white water, push a shark away'],
+  ['Space', 'pop up, jump off the top of a wave, dive under white water'],
   ['Enter', 'straight to the next wave'],
   ['Mouse', 'look around'],
 ]
 
 function Title({ loaded, failed, start, restart }: { loaded: boolean; failed: boolean; start: () => void; restart: () => void }) {
   const level = useProgress((s) => s.level)
-  const percent = useLoading((s) => s.progress)
+  // Each batch of files starts its own count, so it can go back; what is shown never does.
+  const progress = useLoading((s) => s.progress)
+  const most = useRef(0)
+  const percent = (most.current = Math.max(most.current, progress * 0.94))
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (loaded) button.current?.focus({ preventScroll: true })
   }, [loaded])
   return (
-    <main id="intro">
+    <main id="intro" className={loaded ? 'ready' : ''}>
       <h1>Surfs Up</h1>
       <p>Run down the beach, paddle out and catch a wave. Every ride earns points. Each level has bigger waves, and before long you will not be alone out there.</p>
       <dl className="keys">
@@ -89,8 +86,9 @@ function Title({ loaded, failed, start, restart }: { loaded: boolean; failed: bo
         ))}
       </dl>
       <button id="start" ref={button} disabled={!loaded} onClick={start}>
-        {failed ? 'Could not load. Refresh to try again' : loaded ? (level > 1 ? `Level ${level}: ${levelAt(level).name}` : 'Go surfing') : `Getting the board… ${Math.round(percent)}%`}
+        {failed ? 'Could not load. Refresh to try again' : loaded ? (level > 1 ? `Level ${level}: ${levelAt(level).name}` : 'Go surfing') : percent > 93 ? 'Almost ready' : 'Loading'}
       </button>
+      {!loaded && !failed && <div id="loading" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(percent)}><i style={{ transform: `scaleX(${percent / 100})` }} /></div>}
       {loaded && level > 1 && <button id="again" onClick={restart}>Start from level 1</button>}
     </main>
   )
@@ -202,7 +200,7 @@ function TouchControls({ session }: { session: Session }) {
       </div>
       <div>
         {button('Paddle', 'Paddle', { hold: 'forward' })}
-        {button('Pop up', 'Pop up, or dive under white water', { press: 'pop' })}
+        {button('Pop up', 'Pop up, jump, or dive under white water', { press: 'pop' })}
       </div>
     </div>
   )
@@ -216,5 +214,10 @@ function Fade() {
 
 function Stats({ text }: { text: React.RefObject<HTMLPreElement | null> }) {
   const on = useGame((s) => s.stats)
-  return <pre id="stats" ref={text} hidden={!on} />
+  return (
+    <div id="stats" hidden={!on}>
+      <pre ref={text} />
+      <pre>version {__COMMIT__}</pre>
+    </div>
+  )
 }

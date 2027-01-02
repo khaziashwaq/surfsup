@@ -20,6 +20,19 @@ export class SprayMaker {
     // Hit by the wave, he is in the spray at once. Thrown off, he makes his own when he lands.
     if (e.type === 'wipeout' && surf.fall === 'foam') for (let i = 0; i < 260; i++) this.spray.emit(surf.x, surf.y + 0.2, surf.z, surf.vx * 0.4, 3, surf.vz * 0.5, 2.6)
     if (e.type === 'leap') for (let i = 0; i < 150; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.4, 1.6, surf.vz * 0.4, 1.5)
+    if (e.type === 'launch') for (let i = 0; i < 90; i++) this.spray.emit(surf.x, surf.y + 0.03, surf.z, surf.vx * 0.75, 2.2, surf.vz * 0.75, 1.1)
+    if (e.type === 'land') {
+      // The flat of the board drives water out from under both rails.
+      const n = Math.min(320, 60 + 55 * e.hard)
+      for (let i = 0; i < n; i++) {
+        const s = Math.random() < 0.5 ? 1 : -1
+        const along = Math.random() * 1.7 - 0.95
+        const fx = Math.sin(surf.heading)
+        const fz = Math.cos(surf.heading)
+        const out = (0.5 + 0.9 * Math.random()) * (0.6 + 0.45 * e.hard)
+        this.spray.emit(surf.x + fx * along + fz * s * 0.24, surf.y + 0.03, surf.z + fz * along - fx * s * 0.24, surf.vx * 0.55 + fz * s * out, 0.5 + 0.42 * e.hard * Math.random(), surf.vz * 0.55 - fx * s * out, 0.6)
+      }
+    }
     if (e.type === 'dive') for (let i = 0; i < 70; i++) this.spray.emit(surf.x, surf.y + 0.05, surf.z, surf.vx * 0.5, 0.9, surf.vz * 0.5, 0.8)
   }
 
@@ -38,7 +51,7 @@ export class SprayMaker {
   }
 
   update(dt: number, time: number, surf: SurfPhysics, rider: Rider, below: boolean) {
-    if (surf.mode === 'stand') this.rail(dt, surf)
+    if (surf.mode === 'stand' && !surf.aloft) this.rail(dt, surf)
     else if (surf.mode === 'wipeout') this.thrash(dt, surf, rider)
     else this.debt = 0
     this.spray.update(dt)

@@ -204,10 +204,15 @@ export class Moves {
     const toe = Math.max(0, -s)
     const fast = smoothstep(5, 9, surf.speed)
     // He gets low for speed, for a hard turn, and under the lip.
-    this.crouch = lerp(this.crouch, clamp((surf.inBarrel ? 0.9 : 0) + fast * 0.25 + Math.abs(s) * 0.35, 0, 1), damp(6, dt))
+    // Knees up under him in the air; straight down into them again as he lands.
+    const { aloft } = surf
+    this.flying = lerp(this.flying, aloft ? 1 : 0, damp(aloft ? 9 : 5, dt))
+    this.landing = aloft ? 1 : this.landing * (1 - damp(3.2, dt))
+    this.crouch = lerp(this.crouch, clamp((surf.inBarrel ? 0.9 : 0) + fast * 0.25 + Math.abs(s) * 0.35 + (aloft ? 0.7 : 0.75 * this.landing), 0, 1), damp(aloft || this.landing > 0.3 ? 11 : 6, dt))
     const p = mix(RIDE, BARREL, this.crouch)
     const drift = Math.sin(time * 1.1) * 0.6 + Math.sin(time * 1.9 + 1) * 0.4 // weight creeping between the feet
     const to = (a: V3, x: number, y: number, z = 0): V3 => [a[0] + x, a[1] + y, a[2] + z]
+    const f = this.flying
     const still: Pose = {
       ...p,
       hips: to(p.hips, s * 0.03, 0, drift * 0.02 + surf.trim * 0.14), hipFront: to(p.hipFront, heel * 0.25, 0, s * 0.35),
@@ -215,11 +220,14 @@ export class Moves {
       chestFront: to(p.chestFront, heel * 0.6 - toe * 0.1, -toe * 0.2, s * 0.35),
       // Eyes go first; the body follows them round the turn.
       look: to(p.look, s * 0.8, -0.04 - toe * 0.1),
-      handL: { ...p.handL, pos: to(p.handL.pos, heel * 0.34 - toe * 0.16, heel * 0.08 - toe * 0.12, -Math.abs(s) * 0.08) },
-      handR: { ...p.handR, pos: to(p.handR.pos, s * 0.1 - toe * 0.1, heel * 0.1 - toe * 0.26, toe * 0.16) },
+      handL: { ...p.handL, pos: to(p.handL.pos, heel * 0.34 - toe * 0.16, heel * 0.08 - toe * 0.12 + f * 0.2, -Math.abs(s) * 0.08 + f * 0.1) },
+      handR: { ...p.handR, pos: to(p.handR.pos, s * 0.1 - toe * 0.1, heel * 0.1 - toe * 0.26 + f * 0.16, toe * 0.16 - f * 0.12) },
     }
     return lean(still, rider.weight, 0.9)
   }
+
+  private flying = 0
+  private landing = 0
 
   private walk(surf: SurfPhysics, time: number): Pose {
     const bed = -Math.max(0, surf.bottom)

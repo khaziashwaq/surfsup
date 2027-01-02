@@ -6,10 +6,12 @@ const COUNT = 3600
 
 /** Water thrown up by the board: streaking droplets, with a little mist among them. */
 export class Spray {
-  private pos = new Float32Array(COUNT * 3)
-  private vel = new Float32Array(COUNT * 3)
-  private look = new Float32Array(COUNT * 3) // size, life, mist
+  private from = new Float32Array(COUNT * 4).fill(-99) // where it was thrown from, and when
+  private vel = new Float32Array(COUNT * 4) // how fast, and whether it is mist
+  private size = new Float32Array(COUNT)
   private next = 0
+  private first = 0 // the first not yet sent to the graphics card
+  private clock = { value: 0 }
   private geo = new THREE.InstancedBufferGeometry()
 
   constructor(parent: THREE.Object3D) {
@@ -17,19 +19,23 @@ export class Spray {
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
     g.setIndex([0, 1, 2, 0, 2, 3])
     g.instanceCount = COUNT
-    g.setAttribute('aPos', new THREE.InstancedBufferAttribute(this.pos, 3))
-    g.setAttribute('aVel', new THREE.InstancedBufferAttribute(this.vel, 3))
-    g.setAttribute('aLook', new THREE.InstancedBufferAttribute(this.look, 3))
+    g.setAttribute('aFrom', new THREE.InstancedBufferAttribute(this.from, 4))
+    g.setAttribute('aVel', new THREE.InstancedBufferAttribute(this.vel, 4))
+    g.setAttribute('aSize', new THREE.InstancedBufferAttribute(this.size, 1))
     const mesh = new THREE.Mesh(
       g,
       new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
-        uniforms: shared,
+        uniforms: { ...shared, uNow: this.clock },
         vertexShader: /* glsl */ `
-          attribute vec3 aPos; attribute vec3 aVel; attribute vec3 aLook; varying vec2 vQ; varying vec3 vLook; varying float vSeed;
+          attribute vec4 aFrom; attribute vec4 aVel; attribute float aSize; uniform float uNow; varying vec2 vQ; varying vec3 vLook; varying float vSeed;
           void main() {
-            vec4 c = viewMatrix * vec4(aPos, 1.0); vec2 v = (viewMatrix * vec4(aVel, 0.0)).xy;
+            // Thrown water follows a path known from the start, so each drop is worked out here and never touched again.
+            float mist = aVel.w, t = uNow - aFrom.w, life = 1.0 - t * mix(1.25, 1.5, mist), k = mix(0.5, 2.6, mist), g = mix(9.2, 1.6, mist), e = exp(-k * t);
+            vec3 fall = vec3(0.0, g / k, 0.0), v0 = aVel.xyz + fall, aNow = v0 * e - fall, aPos = aFrom.xyz + v0 * (1.0 - e) / k - fall * t;
+            vec3 aLook = vec3(aSize, life, mist);
+            vec4 c = viewMatrix * vec4(aPos, 1.0); vec2 v = (viewMatrix * vec4(aNow, 0.0)).xy;
             float speed = length(v), age = 1.0 - aLook.y; vec2 along = speed > 0.01 ? v / speed : vec2(1.0, 0.0);
             // A drop right by the lens is a fleck, never a blob.
             float size = min(aLook.x, mix(-c.z * 0.0024, 1.0, aLook.z)) * mix(2.9, 1.0, aLook.z) * (1.0 + aLook.z * age * 3.0), stretch = mix(1.0 + speed * 0.4, 1.0, aLook.z);
@@ -64,24 +70,33 @@ export class Spray {
     const i = this.next
     this.next = (i + 1) % COUNT
     const r = () => (Math.random() + Math.random() - 1) * spread
-    this.pos.set([x + r() * 0.12, y + Math.random() * 0.04, z + r() * 0.12], i * 3)
+    const { from, vel } = this
+    const o = i * 4
+    from[o] = x + r() * 0.12
+    from[o + 1] = y + Math.random() * 0.04
+    from[o + 2] = z + r() * 0.12
+    from[o + 3] = this.clock.value
     const k = 0.55 + Math.random() * 0.75
-    this.vel.set([vx * k + r(), vy * k + r() * 0.5, vz * k + r()], i * 3)
     const mist = Math.random() < 0.1 ? 1 : 0
-    this.look.set([mist ? 0.03 + Math.random() * 0.06 : 0.003 + 0.008 * Math.random() ** 3, 1, mist], i * 3)
+    vel[o] = vx * k + r()
+    vel[o + 1] = vy * k + r() * 0.5
+    vel[o + 2] = vz * k + r()
+    vel[o + 3] = mist
+    this.size[i] = mist ? 0.03 + Math.random() * 0.06 : 0.003 + 0.008 * Math.random() ** 3
   }
 
+  /** Sends on only what is new since the last frame. */
   update(dt: number) {
-    for (let i = 0; i < COUNT; i++) {
-      const o = i * 3
-      if (this.look[o + 1] <= 0) continue
-      const mist = this.look[o + 2]
-      this.look[o + 1] -= dt * (mist ? 1.5 : 1.25)
-      const drag = Math.exp(-dt * (mist ? 2.6 : 0.5))
-      for (let k = 0; k < 3; k++) this.vel[o + k] *= drag
-      this.vel[o + 1] -= (mist ? 1.6 : 9.2) * dt
-      for (let k = 0; k < 3; k++) this.pos[o + k] += this.vel[o + k] * dt
+    this.clock.value += dt
+    const { first, next } = this
+    if (first === next) return
+    for (const a of Object.values(this.geo.attributes) as THREE.BufferAttribute[]) {
+      if (!(a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) continue
+      a.clearUpdateRanges()
+      if (next > first) a.addUpdateRange(first * a.itemSize, (next - first) * a.itemSize)
+      else a.addUpdateRange(first * a.itemSize, (COUNT - first) * a.itemSize), a.addUpdateRange(0, next * a.itemSize)
+      a.needsUpdate = true
     }
-    for (const name of ['aPos', 'aVel', 'aLook']) this.geo.attributes[name].needsUpdate = true
+    this.first = next
   }
 }

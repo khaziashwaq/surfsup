@@ -267,7 +267,8 @@ export class Rider implements LooseBodies {
     const chop = afoot ? 0 : 0.004 + 0.011 * smoothstep(2, 8, surf.speed) * (1 - surf.dive)
     const ripple = (x: number, z: number) => chop * (Math.sin(x * 2.9 + z * 1.3 + this.clock * 2.1) + 0.7 * Math.sin(z * 4.3 - x * 1.7 + this.clock * 2.7 + 1) + 0.5 * Math.sin(x * 6.1 + z * 3.7 - this.clock * 3.3))
     const h = (x: number, z: number) => sea.height(surf.x + x, surf.z + z) + ripple(surf.x + x, surf.z + z)
-    const n = afoot ? UP : unit(vec(h(-e, 0) - h(e, 0), 2 * e, h(0, -e) - h(0, e)))
+    // In the air the board keeps the tilt it left with, and its nose comes round to follow the way down.
+    const n = surf.aloft ? this.soar(surf) : afoot ? UP : unit(vec(h(-e, 0) - h(e, 0), 2 * e, h(0, -e) - h(0, e)))
     this.dip = lerp(this.dip, clamp((this.lastDive - surf.dive) / Math.max(dt, 0.004), -1.5, 1.5), damp(6, dt))
     this.lastDive = surf.dive
     // How far a turn leans the board: just enough that gravity and the turn together push straight through it.
@@ -340,6 +341,12 @@ export class Rider implements LooseBodies {
     const felt = vec(this.pull.x, Math.max(this.pull.y * 0.4 + G, 3), this.pull.z)
     Object.assign(this.weight, turn(unit(felt), conj(q)))
     this.load = lerp(this.load, long(vec(this.pull.x, this.pull.y + G, this.pull.z)) / G, damp(12, dt))
+  }
+
+  private soar(surf: SurfPhysics) {
+    const fast = Math.max(surf.speed, 2)
+    const drop = clamp(-surf.vy / fast, -0.5, 0.55) // how steeply he is going down
+    return unit(vec((surf.vx / fast) * drop, 1, (surf.vz / fast) * drop))
   }
 
   /** Legs, seat and belly: what holds his weight off the board, as far as his grip and strength allow. */

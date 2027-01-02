@@ -18,7 +18,7 @@ https://vercel.com/new and keep the detected Vite settings.
 | W | on the beach, run; in the water, paddle; while riding, lean forward for speed |
 | A D | steer |
 | S | turn to face the other way; while riding, slow down so the wave catches up |
-| Space | pop up when the wave lifts you; dive under a wave when paddling out; push away a shark that is coming at you |
+| Space | pop up when the wave lifts you; while riding, press it just before the top of the wave to jump off it; dive under a wave when paddling out; push away a shark that is coming at you |
 | Enter or R | straight to the next wave |
 | B | back to the beach |
 | Mouse | look around (click to capture), also over his shoulder at the barrel |
@@ -29,7 +29,7 @@ Arrow keys work too, and phones get buttons.
 
 ## What there is to do
 
-Every wave is scored out of ten, as in a contest: for turns made hard, fast and close to the breaking lip, for time in the barrel and for the
+Every wave is scored out of ten, as in a contest: for turns made hard, fast and close to the breaking lip, for jumps landed, for time in the barrel and for the
 size of the wave. `src/surf/Judge.ts` only watches what the board really does; there is no button for points. Doing the same turn again is worth less each time,
 and a fall costs a quarter of the score. Your best two waves count.
 
@@ -40,7 +40,7 @@ each fall costs one, and when they are gone the level (never an earlier one) sta
 Sharks (`src/surf/Sharks.ts`) come to splashing and lose interest in someone who keeps still. One that has made up its mind comes straight in: push it away with Space
 when it is close. On a wave, a fin ahead has to be steered round. A bump throws you off the board; nobody is ever hurt.
 
-There are twelve dares, from "stand up" to "score a 9". One is shown at a time, but any of them counts whenever it is done. They are kept between visits, and are listed in `src/game/dares.ts`.
+There are thirteen dares, from "stand up" to "score a 9". One is shown at a time, but any of them counts whenever it is done. They are kept between visits, and are listed in `src/game/dares.ts`.
 
 Kai sits in the channel and shouts: when to paddle, when to stand, what went wrong, and now and then something kind. Every line is in `src/game/kai.ts`.
 After changing one, run `tools/build-voice.py`; a line with no recording is still shown as text.
@@ -51,7 +51,7 @@ React and React Three Fiber host the game, and Zustand carries what the interfac
 
 | Folder | What it does |
 |---|---|
-| `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU; `lip` knows where the thrown lip is, for keeping his eyes out of it |
+| `src/ocean` | The sea. `OceanField` simulates swell and breaking waves; `OceanSurface` and `wavesGLSL` draw the same sea on the GPU; `WindSea` covers it in small waves; `lip` knows where the thrown lip is, for keeping his eyes out of it |
 | `src/surf` | `SurfPhysics` moves the board and `Judge` scores the ride. `Sharks` is how the sharks behave. `Rider` is the surfer's body, always simulated: sixteen jointed parts (`body.ts`) with real weights, joint limits and muscles of limited strength, solved by `Bones` |
 | `src/character` | The surfer: `Moves` decides what he is trying to do and `Rider` lets his body try; then rig, poses, hair, board, leash |
 | `src/camera` | `Eyes` is the view through his eyes, from when he is up on his feet until the ride ends; `FollowCamera` is every other shot, mouse look, title shot |
@@ -70,7 +70,16 @@ Physics, camera and spray know the sea only through `OceanSampler` in `src/ocean
 depth and turbulence at any world position. `SurfPhysics` never draws, so it is tested headless.
 The wave's shape lives in two places, `OceanField.ts` and `wavesGLSL.ts`. Change both, then run `npm run check:ocean`.
 
-Motion is kept even by `src/core/pace.ts`: it smooths the frame times the browser reports, and lowers the resolution within a second when a machine cannot keep up.
+The wind's small waves are not a texture that slides along. `src/ocean/WindSea.ts` adds up tens of thousands of waves on the GPU each frame, with sizes, directions and speeds from
+a measured wind-sea spectrum, in three patches of 53, 11.7 and 2.3 metres turned against each other so that no repeat shows. What is too small to draw becomes roughness, so the sun's
+glitter spreads with distance as it really does. They are for the eye only; the board feels the waves in `OceanField`.
+
+In the air only gravity acts on him. How high he goes depends on how fast he was climbing at the lip, and a landing is judged by how hard the board meets the slope of the water
+and whether it points the way he is moving. See `launch`, `fly` and `touchDown` in `SurfPhysics.ts`.
+
+Motion is kept even by `src/core/pace.ts`: it smooths the frame times the browser reports, and lowers the resolution within half a second when a machine cannot keep up.
+Everything is drawn once behind the title (`rehearse` in `src/fx/Film.ts`), so nothing has to be prepared in the middle of a wave.
+`src/core/device.ts` starts a built-in graphics chip with less to do than a real graphics card.
 
 Picture quality drops by itself on slow machines. Add `?full` to the address to lock it at best, or `?low` for the lightest version.
 
@@ -78,11 +87,12 @@ Ten looks can be tried on with `?look=1` to `?look=10`. Each is one entry in `sr
 In the browser console, `game` is the running session and `stage` the scene.
 
 The sky is worked out, not photographed. `src/world/sky.ts` marches sunlight through air, haze and ozone, then through a layer of drifting cumulus,
-repainting a small piece of the clouds each frame. Reflections and ambient light come from the same sky.
+repainting a small piece of the clouds each frame. Reflections and ambient light come from the same sky, and the sea mirrors the island too.
 
 Under water, `src/ocean/Underwater.ts` works on the finished picture and its depth: colour lost with distance, shafts of light, nets of light on
 everything, and the cloud of air under a broken wave. `src/fx/Bubbles.ts` and `src/world/reef.ts` add bubbles, sea grass, rocks, fish
 and coral gardens. The corals are grown by `tools/build-coral.py`, each kind by the rules it really grows by, and only those within twenty metres are drawn.
+`src/fx/Film.ts` turns the finished picture into a photograph: glow, lens, tone and grain in one pass, at any resolution without new buffers.
 `src/fx/MotionBlur.ts` smears what crosses the frame while the shutter is open, but keeps the surfer sharp.
 
 The island is not drawn by hand. `tools/build-land.mjs` raises volcanic peaks, lets rain wear them down for a few thousand rounds, then works out

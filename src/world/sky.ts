@@ -72,18 +72,18 @@ const cloudFragment = /* glsl */ `
   float shell(float h, float y) { float b = EARTH * y; return -b + sqrt(b * b + 2.0 * EARTH * h + h * h); }
   float density(vec3 p, float h, bool fine) {
     vec3 q = p + vec3(4.5, 0.0, 3.0) * uWhen; q.xz += h * vec2(260.0, 160.0); // tops lean with the wind
-    float field = texture(uBlock, vec3(q.xz / 21000.0, 0.31)).b * 0.65 + texture(uBlock, vec3(q.zx / 8300.0, 0.77)).b * 0.35 + ${LOOK.cover.toFixed(3)};
+    float field = texture(uBlock, vec3(q.xz / 21000.0, 0.31)).b * 0.76 + texture(uBlock, vec3(q.zx / 8300.0, 0.77)).b * 0.24 + ${LOOK.cover.toFixed(3)};
     float cover = smoothstep(0.48, 0.60, field) * 0.84;
-    if (cover < 0.42) return 0.0; // a puff all on its own looks like a stone hung in the sky
+    if (cover < 0.40) return 0.0; // a puff all on its own looks like a stone hung in the sky
     float tall = mix(0.34, 1.0, smoothstep(0.52, 0.66, field));
     float shape = smoothstep(0.0, 0.07, h) * smoothstep(tall, tall * 0.35, h);
     float n = texture(uBlock, q / vec3(4300.0, 3100.0, 4300.0)).r * 0.55 + texture(uBlock, q.zyx / 1900.0 + 0.3).r * 0.30 + texture(uBlock, q.xzy / 980.0).b * 0.15;
     float d = clamp((n * 1.35 * shape - (1.0 - cover)) / max(cover, 0.01), 0.0, 1.0);
     if (d <= 0.0 || !fine) return d;
-    float curl = texture(uBlock, (q + vec3(0.0, uWhen * 1.5, 0.0)) / 760.0).g * 0.50 + texture(uBlock, q.zxy / 290.0).g * 0.50;
+    float curl = texture(uBlock, (q + vec3(0.0, uWhen * 1.5, 0.0)) / 760.0).g * 0.46 + texture(uBlock, q.zxy / 290.0).g * 0.34 + texture(uBlock, q.yzx / 117.0).g * 0.20;
     curl = mix(1.0 - curl, curl, clamp(h * 5.0, 0.0, 1.0)); // wispy underneath, cauliflower on top
     // Small clouds are being torn apart: ragged and see-through. Big ones hold together.
-    float torn = mix(0.80, 0.62, smoothstep(0.42, 0.80, cover));
+    float torn = mix(0.88, 0.62, smoothstep(0.42, 0.84, cover));
     return clamp((d - (1.0 - curl) * torn) / (1.0 - torn), 0.0, 1.0) * mix(0.35, 1.0, smoothstep(0.42, 0.72, cover));
   }
   float hg(float mu, float g) { return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5)); }
@@ -153,9 +153,14 @@ export class Sky {
   private next: THREE.WebGLRenderTarget // being painted
   private clouds: FullQuad
   private tile = 0
-  private cube: THREE.WebGLCubeRenderTarget
+  private cube: THREE.WebGLCubeRenderTarget // nothing but sky, for the haze and for lighting
+  /** Sky and land together, as the sea mirrors them. */
+  readonly reflection: THREE.WebGLCubeRenderTarget
   private eye: THREE.CubeCamera
   private box = new THREE.Scene()
+  /** What stands round the bay, to be mirrored in it. */
+  surroundings: THREE.Object3D | undefined
+  private face = 6 // of the reflection, next to be drawn. 6 is done
   private reflected = 0
   private gl: THREE.WebGLRenderer
 
@@ -194,9 +199,15 @@ export class Sky {
       fragmentShader: `${lookGLSL} varying vec3 vDir; void main() { gl_FragColor = vec4(look(normalize(vDir), ${disc.toFixed(1)}), 1.0); }`,
     })
     const ball = new THREE.SphereGeometry(10, 32, 16)
-    this.box.add(new THREE.Mesh(ball, dome(90, THREE.BackSide)))
-    this.cube = new THREE.WebGLCubeRenderTarget(amount.cube, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
-    this.eye = new THREE.CubeCamera(0.1, 20, this.cube)
+    const round = new THREE.Mesh(ball, dome(90, THREE.BackSide))
+    round.frustumCulled = false // it is round every camera, wherever that stands
+    this.box.add(round)
+    const cube = (size: number) => new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
+    this.cube = cube(256)
+    this.reflection = cube(amount.cube)
+    this.eye = new THREE.CubeCamera(1, 4000, this.cube)
+    this.eye.position.set(0, 3, 10) // out where the waves are
+    this.eye.updateMatrixWorld(true)
     this.eye.update(gl, this.box)
     const pmrem = new THREE.PMREMGenerator(gl)
     scene.environment = pmrem.fromCubemap(this.cube.texture).texture
@@ -219,9 +230,42 @@ export class Sky {
     this.clouds.render(this.gl, map)
   }
 
+  /** Draws one side of the reflection. All six at once would make a frame late. */
+  private mirror(face: number) {
+    const { gl, reflection: cube, eye, surroundings } = this
+    const old = gl.getRenderTarget()
+    const clears = gl.autoClear
+    cube.texture.generateMipmaps = false
+    const lens = eye.children[face] as THREE.PerspectiveCamera
+    this.cube.texture.generateMipmaps = face === 5
+    gl.setRenderTarget(this.cube, face)
+    gl.render(this.box, lens)
+    gl.setRenderTarget(cube, face)
+    gl.render(this.box, lens)
+    const home = surroundings?.parent
+    if (surroundings && home) {
+      gl.autoClear = false
+      cube.texture.generateMipmaps = face === 5
+      this.yard.add(surroundings)
+      gl.render(this.yard, lens)
+      home.add(surroundings)
+    }
+    gl.autoClear = clears
+    cube.texture.generateMipmaps = true
+    gl.setRenderTarget(old)
+  }
+  private yard = new THREE.Scene()
+
+  /** The whole of it, now. For while the game loads. */
+  reflect() {
+    for (let i = 0; i < 6; i++) this.mirror(i)
+    this.face = 6
+  }
+
   /** Repaints a small part of the clouds each frame, and fades from one finished sky to the next. */
   update(time: number) {
     const u = this.uniforms
+    if (this.face < 6) this.mirror(this.face++)
     if (this.tile === 0) u.uWhen.value = 400 + time
     this.paint(this.next, this.tile)
     this.tile++
@@ -237,7 +281,7 @@ export class Sky {
     u.uMix.value = 0
     if (time > this.reflected + REFLECT_EVERY) {
       this.reflected = time
-      this.eye.update(this.gl, this.box)
+      this.face = 0
     }
   }
 }

@@ -9,13 +9,17 @@ export type Mode = 'sit' | 'prone' | 'stand' | 'wipeout' | 'climb' | 'done' | 'w
 export type SurfInput = {
   paddle: boolean
   steer: number // -1..1, +1 is left
-  pop: boolean // pressed this step: pop up, or duck dive when paddling out
+  pop: boolean // pressed this step: pop up, duck dive when paddling out, or jump off the top of a wave
   spin: boolean // pressed this step: swing the board round to face the other way
   stall?: boolean // held while riding: weight back, slow down
 }
 export type Ride = { time: number; distance: number; topSpeed: number; barrel: number }
+/** Off the lip and back: seconds in the air, metres above the water at most, radians turned. */
+export type Air = { time: number; high: number; spin: number }
 export type SurfEvent =
   | { type: 'stand' | 'dive' | 'edge' | 'leap' }
+  | { type: 'launch' }
+  | { type: 'land'; air: Air; hard: number }
   | { type: 'missed'; message: string }
   | { type: 'wipeout'; message: string; ride?: Ride }
   | { type: 'rideEnd'; message: string; ride: Ride; made: boolean }
@@ -53,6 +57,13 @@ const RIP = 1.5 // m/s: water pushed in by the waves runs back out, and carries 
 const HELD_DOWN = 3 // seconds before he has hold of his board again
 export const CLIMB_TIME = 2 // and how long he takes to get back on it
 /** Distances across a wave, compared with one two metres high. */
+/** Rising this fast at the top of a wave, in m/s, he can let the board go on up. Otherwise his knees take the bump and it stays on the water. */
+const LAUNCH = 1.3
+/** Pressing this long before the top still counts. */
+const READY = 0.5
+/** And coming down: how far across its path the board can point, and how hard it can hit, before he falls. */
+const ASKEW = 1.15
+const SLAM = 7.4
 const scale = (w: BreakPoint) => w.size / 2
 const noRide = (): Ride => ({ time: 0, distance: 0, topSpeed: 0, barrel: 0 })
 
@@ -73,6 +84,11 @@ export class SurfPhysics {
   fall: 'nose' | 'foam' | 'balance' | 'shark' = 'balance' // what threw him, the last time he fell
   under = 0 // how far below the surface that is, in metres
   bottom = 3 // how far below the surface the sand is
+  /** Off the water altogether, thrown from the top of a wave. */
+  aloft = false
+  /** How fast he is going up. */
+  vy = 0
+  air: Air = { time: 0, high: 0, spin: 0 }
   paddling = false
   spinning = false
   caught = false
@@ -96,6 +112,7 @@ export class SurfPhysics {
   private spinTime = 0
   private diveTime = 0
   private atEdge = false
+  private ready = 0 // seconds left of meaning to jump
   private hurry = 0 // 0 walking, 1 flat out
 
   constructor(sea: OceanSampler, place: Place) {
@@ -143,7 +160,8 @@ export class SurfPhysics {
     if (mode !== 'wade') this.hurry = 0
     this.mode = mode
     this.modeTime = this.catchTimer = this.steepTimer = this.slowTimer = this.eager = 0
-    this.paddling = this.inBarrel = false
+    this.paddling = this.inBarrel = this.aloft = false
+    this.vy = 0
     if (mode !== 'stand') {
       this.caught = false
       this.trim = 0
@@ -186,19 +204,86 @@ export class SurfPhysics {
     else if (this.mode === 'climb') this.stepClimb(dt)
     else this.stepFloat(dt, input)
     this.stayInBounds(dt)
-    this.settle()
+    this.settle(dt)
     if ((this.mode as Mode) !== 'wipeout') this.loose?.carry(this, dt)
   }
 
   /** Puts him on the water, on the sand if there is none, or under it. */
-  private settle() {
+  private settle(dt = 0) {
     const top = this.sea.height(this.x, this.z)
+    if (this.aloft) return this.touchDown(top)
+    if (this.mode === 'stand' && dt > 0) {
+      // Left to itself the board would carry on up. Where the wave starts to fall away under him he can let it.
+      const rise = (top - this.y) / dt
+      const w = this.wave
+      if (this.ready > 0 && w && w.ahead < 2.6 && w.ahead > -2 && this.vy > LAUNCH && this.vy - rise > 0.1 && rise < 3.6) return this.launch(dt)
+      this.vy = clamp(lerp(this.vy, rise, damp(26, dt)), -12, 12)
+    }
     this.bottom = this.sea.depth(this.x, this.z)
     const room = Math.max(0, this.bottom - 0.5)
     // Under a passing wave the water he is in rises, but less than the crest does.
     const down = Math.min(room, DIVE_DEPTH * this.dive + Math.max(0, top) * 0.5 * this.dive)
     this.under = down
     this.y = top - down + Math.max(0, -this.bottom)
+  }
+
+  // ---- in the air ----
+
+  private launch(dt: number) {
+    this.aloft = true
+    this.air = { time: 0, high: 0, spin: 0 }
+    // The lip throws whatever is on it up and out.
+    this.ready = 0
+    this.vy = clamp(this.vy + 0.5, 2.3, 4.4)
+    this.y += this.vy * dt
+    this.onEvent({ type: 'launch' })
+  }
+
+  /** Nothing acts on him but his weight, the air, and what is left of the throw. */
+  private fly(dt: number, steer: number) {
+    const { air } = this
+    this.turn = lerp(this.turn, steer, damp(9, dt))
+    const by = this.turn * 4.4 * dt
+    this.heading += by
+    air.spin += by
+    air.time += dt
+    this.vy -= G * dt
+    this.y += this.vy * dt
+    // Thrown forward with the lip, so that he comes down on the face and not behind it.
+    const w = this.wave
+    if (w) {
+      this.vz += clamp(w.speed + 1.7 - this.vz, 0, 20 * dt)
+      this.vx *= Math.exp(-dt * 0.25)
+    }
+    this.x += this.vx * dt
+    this.z += this.vz * dt
+    this.slope = lerp(this.slope, 0, damp(3, dt))
+  }
+
+  /** Where he meets the water again, and whether he stays on. */
+  private touchDown(top: number) {
+    const { air } = this
+    this.under = 0
+    this.bottom = this.sea.depth(this.x, this.z)
+    air.high = Math.max(air.high, this.y - top)
+    if (this.y > top) return
+    this.aloft = false
+    this.sea.velocity(this.x, this.z, this.water)
+    // What counts is how squarely he meets the water: going down with the slope of it is no blow at all.
+    const { normal: n, water: v } = this
+    this.sea.normal(this.x, this.z, n)
+    const hard = Math.max(0, (v.x - this.vx) * n.x + (v.y - this.vy) * n.y + (v.z - this.vz) * n.z)
+    this.y = top
+    this.vy = v.y
+    // Backwards is a way to land too; sideways is not.
+    const off = Math.abs(angleTo(this.heading, Math.atan2(this.vx, this.vz)))
+    this.onEvent({ type: 'land', air, hard })
+    if (hard > SLAM) return this.wipeout('Too flat. Come down with the slope of the wave.', 'balance')
+    if (air.time > 0.22 && off > ASKEW) return this.wipeout('Landed sideways. Point the board where you are going.', 'balance')
+    // His knees take it, but it costs him a little speed.
+    const keep = 1 - 0.028 * clamp(hard - 1.5, 0, 6)
+    this.vx *= keep
+    this.vz *= keep
   }
 
   /** Done with a wave. Well inside, there is only one way to go: he swings round to face the sea. */
@@ -439,8 +524,16 @@ export class SurfPhysics {
   // ---- riding ----
 
   private stepRide(dt: number, input: SurfInput) {
-    this.turn = lerp(this.turn, input.steer, damp(7, dt))
-    this.heading += this.turn * 1.7 * dt
+    if (this.aloft) {
+      this.fly(dt, input.steer)
+      this.ride.time += dt
+      this.ride.distance += this.speed * dt
+      return
+    }
+    this.ready = input.pop ? READY : Math.max(0, this.ready - dt)
+    // Light on his toes: the board starts to come round at once, and tighter the faster the water goes past the fins.
+    this.turn = lerp(this.turn, input.steer, damp(Math.abs(input.steer) > Math.abs(this.turn) ? 11 : 8, dt))
+    this.heading += this.turn * lerp(1.45, 1.85, smoothstep(2.5, 7, this.speed)) * dt
     this.trim = lerp(this.trim, input.stall ? -1 : input.paddle ? 1 : 0, damp(5, dt))
     this.glide(dt, 0, 0.17 - 0.05 * Math.max(0, this.trim) + 0.45 * Math.max(0, -this.trim), 0.03, 7)
 

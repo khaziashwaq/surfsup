@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { FullQuad } from '../fx/FullQuad'
 import { shared } from '../world/light'
 import { noiseMapGLSL } from '../world/noise'
 import { sandGLSL } from './seabed'
@@ -13,31 +13,26 @@ export const submerged = { value: 0 }
  * broken into shafts and dancing nets by the surface, and the white cloud of a broken wave rolling overhead.
  * Works from the finished picture and its depth, so everything in the scene is covered alike.
  */
-export class UnderwaterPass extends Pass {
-  private quad: FullScreenQuad
-  private material: THREE.ShaderMaterial
+export class UnderwaterPass {
+  enabled = false
+  private quad: FullQuad
   private camera: THREE.PerspectiveCamera
   private foam: () => { map: THREE.Texture; centre: THREE.Vector2; size: number }
 
   constructor(camera: THREE.PerspectiveCamera, waves: Record<string, THREE.IUniform>, foam: () => { map: THREE.Texture; centre: THREE.Vector2; size: number }, steps: number) {
-    super()
     this.camera = camera
     this.foam = foam
-    this.material = new THREE.ShaderMaterial({
-      depthTest: false,
-      depthWrite: false,
-      defines: { STEPS: steps },
-      uniforms: {
+    this.quad = new FullQuad(
+      {
         ...shared, ...waves,
         tScene: { value: null }, tDepth: { value: null }, uUnproject: { value: new THREE.Matrix4() }, uEye: { value: new THREE.Vector3() },
-        uTop: { value: new THREE.Vector4() }, uFoamMap: { value: null }, uFoamAt: { value: new THREE.Vector3() }, uFrame: { value: 0 }, uFloor: { value: -99 },
+        uTop: { value: new THREE.Vector4() }, uFoamMap: { value: null }, uFoamAt: { value: new THREE.Vector3() }, uFrame: { value: 0 }, uFloor: { value: -99 }, uUsed: { value: new THREE.Vector2() },
       },
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: /* glsl */ `
+      /* glsl */ `
         ${wavesGLSL}
         ${noiseMapGLSL}
         ${sandGLSL}
-        uniform sampler2D tScene; uniform sampler2D tDepth; uniform mat4 uUnproject; uniform vec3 uEye; uniform vec4 uTop; // slope x, slope z, height at the lens
+        uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uUsed; uniform mat4 uUnproject; uniform vec3 uEye; uniform vec4 uTop; // slope x, slope z, height at the lens
         uniform sampler2D uFoamMap; uniform vec3 uFoamAt; uniform float uFrame; uniform float uFloor; // the cloud stays above this: he has got under it
         uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol;
         varying vec2 vUv;
@@ -90,13 +85,13 @@ export class UnderwaterPass extends Pass {
         void main() {
           vec4 near4 = uUnproject * vec4(vUv * 2.0 - 1.0, -1.0, 1.0); vec3 lens = near4.xyz / near4.w;
           float edge = lens.y - top(lens.xz); // above the waterline on the glass is a dry picture
-          vec3 dry = texture2D(tScene, vUv).rgb;
+          vec3 dry = texture2D(tScene, vUv * uUsed).rgb;
           if (edge > 0.004) { gl_FragColor = vec4(dry, 1.0); return; }
 
           // Water in front of a flat lens bends the picture a little.
           vec2 uv = vUv + 0.0016 * vec2(sin(vUv.y * 19.0 + uTime * 1.7), cos(vUv.x * 16.0 + uTime * 1.4));
-          vec3 scene = texture2D(tScene, uv).rgb;
-          float z = texture2D(tDepth, uv).r;
+          vec3 scene = texture2D(tScene, clamp(uv, 0.001, 0.999) * uUsed).rgb;
+          float z = texture2D(tDepth, uv * uUsed).r;
           vec4 far4 = uUnproject * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 at = far4.xyz / far4.w;
           vec3 ray = at - uEye; float dist = length(ray); ray /= dist;
           vec3 aim = normalize((uUnproject * vec4(uv * 2.0 - 1.0, 0.5, 1.0)).xyz / (uUnproject * vec4(uv * 2.0 - 1.0, 0.5, 1.0)).w - uEye);
@@ -137,10 +132,7 @@ export class UnderwaterPass extends Pass {
           float rim = smoothstep(-0.012, 0.0, edge);
           col = mix(col, mix(col * 0.35, dry * 1.2, smoothstep(0.55, 1.0, rim)), rim);
           gl_FragColor = vec4(col, 1.0);
-        }`,
-    })
-    this.quad = new FullScreenQuad(this.material)
-    this.enabled = false
+        }`, { STEPS: steps })
   }
 
   /** `height` gives the water's surface anywhere. Turns the pass on only while the lens is at or under it. */
@@ -150,23 +142,23 @@ export class UnderwaterPass extends Pass {
     this.enabled = y < h + 0.12
     submerged.value = y < h ? 1 : 0
     if (!this.enabled) return
-    this.material.uniforms.uFloor.value = floor
+    this.quad.uniforms.uFloor.value = floor
     const e = 0.3
-    ;(this.material.uniforms.uTop.value as THREE.Vector4).set((height(x + e, z) - height(x - e, z)) / (2 * e), (height(x, z + e) - height(x, z - e)) / (2 * e), h, 0)
+    ;(this.quad.uniforms.uTop.value as THREE.Vector4).set((height(x + e, z) - height(x - e, z)) / (2 * e), (height(x, z + e) - height(x, z - e)) / (2 * e), h, 0)
   }
 
-  render(renderer: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
-    const u = this.material.uniforms
+  render(gl: THREE.WebGLRenderer, to: THREE.WebGLRenderTarget, scene: THREE.Texture, depth: THREE.Texture, used: THREE.Vector2) {
+    const u = this.quad.uniforms
     const { camera } = this
-    u.tScene.value = read.texture
-    u.tDepth.value = read.depthTexture
+    u.tScene.value = scene
+    u.tDepth.value = depth
+    ;(u.uUsed.value as THREE.Vector2).copy(used)
     ;(u.uUnproject.value as THREE.Matrix4).copy(camera.matrixWorld).multiply(camera.projectionMatrixInverse)
     ;(u.uEye.value as THREE.Vector3).setFromMatrixPosition(camera.matrixWorld)
     const f = this.foam()
     u.uFoamMap.value = f.map
     ;(u.uFoamAt.value as THREE.Vector3).set(f.centre.x, f.centre.y, f.size)
     u.uFrame.value++
-    renderer.setRenderTarget(this.renderToScreen ? null : write)
-    this.quad.render(renderer)
+    this.quad.render(gl, to)
   }
 }

@@ -6,19 +6,19 @@ import { titleShot } from '../camera/titleShot'
 import type { SkinMaps } from '../character/skin'
 import { PERSON, WHO } from '../character/people'
 import { Surfer, type SurferData } from '../character/Surfer'
-import { full, low, quality } from '../core/device'
+import { full, quality } from '../core/device'
 import { loadSounds } from '../audio/Sound'
 import { clamp, damp, lerp } from '../core/math'
-import { Sharpness } from '../core/pace'
+import { Sharpness, picture } from '../core/pace'
 import { useGame } from '../core/store'
 import { Footprints } from '../fx/Footprints'
 import { SprayMaker } from '../fx/SprayMaker'
-import { makeComposer } from '../fx/post'
+import { Film } from '../fx/Film'
 import { Ocean, Whitewater } from '../ocean/OceanSurface'
 import { UnderwaterPass, submerged } from '../ocean/Underwater'
 import { setWind } from '../world/air'
 import { LOOK } from '../world/looks'
-import { SUN, SUN_COLOR, SUN_STRENGTH, shared } from '../world/light'
+import { SUN, SUN_COLOR, SUN_STRENGTH } from '../world/light'
 import { makeNature, type NatureFiles } from '../world/nature'
 import { SharkView } from '../world/shark'
 import { Sky } from '../world/sky'
@@ -29,7 +29,7 @@ import type { Session } from './Session'
 
 type With = { session: Session }
 /** Systems that others further down need. */
-type Works = { sky?: Sky; ocean?: Ocean; water?: UnderwaterPass }
+type Works = { sky?: Sky; ocean?: Ocean; water?: UnderwaterPass; film?: Film }
 const file = (name: string) => import.meta.env.BASE_URL + name
 loadSounds(file)
 
@@ -58,11 +58,11 @@ export function Scene({ session }: With) {
       <Camera session={session} works={works} />
       <Lights session={session} />
       <Sea session={session} foam={foam} works={works} />
-      <Land session={session} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={[trunkA, trunkB, twigs]} coral={coral} />
+      <Land session={session} works={works} ground={{ sand, wet, light, canopy, tone, cliff, ledges, creeper }} trees={trees} tilt={tilt} bark={bark} rocks={rocks} wood={[trunkA, trunkB, twigs]} coral={coral} />
       <SurferActor session={session} figure={figure.scene as THREE.Group} data={data} skin={{ face, faceRelief, body, pores }} suit={suit} />
       <SharkActors session={session} model={shark} />
       <SprayFx session={session} />
-      <Film session={session} works={works} />
+      <Picture session={session} works={works} />
     </>
   )
 }
@@ -93,6 +93,8 @@ function Camera({ session, works }: With & { works: Works }) {
     if (session.playing) session.follow.update(lens, session.real, session.time, session.sea, session.surf, session.rider, mouse)
     else titleShot(lens, session.time, BEACH)
     lens.updateMatrixWorld()
+    const { elements: m } = lens.matrixWorld
+    session.ears = Math.atan2(-m[8], -m[10])
     const { surf, rider } = session
     const { eyes } = session.follow
     // Riding, he is only in the water while the lip goes over him: then it is all around.
@@ -119,7 +121,7 @@ function Lights({ session }: With) {
       <primitive object={target} />
       <directionalLight
         ref={sun} target={target} color={SUN_COLOR} intensity={SUN_STRENGTH} castShadow
-        shadow-mapSize={[2048, 2048]} shadow-normalBias={0.012} shadow-radius={2.5}
+        shadow-mapSize={[quality.shadow, quality.shadow]} shadow-normalBias={0.012} shadow-radius={2.5}
       >
         <orthographicCamera attach="shadow-camera" args={[-4, 4, 4, -4, 1, 60]} />
       </directionalLight>
@@ -136,7 +138,7 @@ function Sea({ session, foam, works }: With & { works: Works; foam: THREE.Textur
   const scene = useThree((s) => s.scene)
   const { group, system: ocean } = useSystem((g) => {
     works.sky = new Sky(gl, scene, quality.sky)
-    const ocean = new Ocean(g, session.sea, shared.uSky.value!, foam, quality.ocean)
+    const ocean = new Ocean(gl, g, session.sea, works.sky.reflection.texture, foam, quality.ocean, quality.ripples)
     works.ocean = ocean
     new Whitewater(g, ocean.waves, quality.puffs)
     return ocean
@@ -154,16 +156,20 @@ function Sea({ session, foam, works }: With & { works: Works; foam: THREE.Textur
     ocean.update(gl, session.dt, session.time, { x: centre.x, z: focus.current }, {
       x: centre.x, z: centre.z, heading: surf.heading,
       visible: playing && mode !== 'wipeout' && mode !== 'wade' ? 1 - surf.dive : 0,
-      trail: playing && mode === 'stand' ? 0.7 + 0.3 * Math.abs(surf.turn) : 0,
+      trail: playing && mode === 'stand' && !surf.aloft ? 0.7 + 0.3 * Math.abs(surf.turn) : 0,
       splash: playing && mode === 'wipeout' ? Math.max(0, 0.9 - surf.modeTime) : 0,
     })
   }, Phase.ocean)
   return <primitive object={group} />
 }
 
-function Land({ session, ...files }: With & NatureFiles) {
+function Land({ session, works, ...files }: With & { works: Works } & NatureFiles) {
   const gl = useThree((s) => s.gl)
-  const { group, system: reef } = useSystem((g) => makeNature(gl, g, files, quality))
+  const { group, system: reef } = useSystem((g) => {
+    const { reef, land } = makeNature(gl, g, files, quality)
+    works.sky!.surroundings = land
+    return reef
+  })
   useEffect(() => session.on((e) => {
     if (e.type === 'dive' || e.type === 'wipeout') reef.visit(session.surf.x, session.surf.z, session.surf.heading, session.time)
   }), [session, reef])
@@ -190,6 +196,8 @@ function SurferActor({ session, figure, data, skin, suit }: With & { figure: THR
     const { eyes } = session.follow
     const inside = session.playing && eyes.on
     surfer.faceless = inside
+    surfer.seenFrom(inside ? 9 : camera.position.distanceTo(session.playing ? eye.set(session.surf.x, session.surf.y, session.surf.z) : BEACH))
+    eye.copy(camera.position)
     surfer.duck.copy(eyes.dodge).multiplyScalar(inside ? 1 : 0)
     if (inside) camera.getWorldDirection(ahead), eye.addScaledVector(ahead, 3)
     if (!session.playing) return surfer.stand(session.real, session.time, BEACH, Math.PI + 0.12, eye)
@@ -242,42 +250,50 @@ function SharkActors({ session, model }: With & { model: THREE.Group }) {
 }
 
 /** Draws the finished picture, and lowers its resolution when the machine cannot keep up. */
-function Film({ session, works }: With & { works: Works }) {
+function Picture({ session, works }: With & { works: Works }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera
   const size = useThree((s) => s.size)
   const dpr = useThree((s) => s.viewport.dpr)
   const setDpr = useThree((s) => s.setDpr)
-  const [{ composer, grade, motion }] = useState(() => {
+  const [film] = useState(() => {
     gl.info.autoReset = false // one frame is many passes; Clock starts the count
     Object.assign(globalThis, { stage: { gl, scene, camera } }) // for the console, like `game`
     const ocean = works.ocean!
     const water = works.water = new UnderwaterPass(camera, ocean.waves, ocean.foamPatch, quality.shafts)
-    return makeComposer(gl, scene, camera, quality.samples, water, quality.blur)
+    return works.film = new Film(gl, scene, camera, quality.samples, water, quality.blur)
   })
+  useEffect(() => film.setSize(size.width * dpr, size.height * dpr), [film, dpr, size])
+  const wet = useRef(0)
+  const cuts = useRef(0)
+  const ready = useRef(false)
   useEffect(() => {
-    composer.setPixelRatio(dpr)
-    composer.setSize(size.width, size.height)
-  }, [composer, dpr, size])
-  const drip = useRef(0)
+    // Everything the game will ever draw is got ready now, behind the title, and not when a wave is on its way.
+    works.sky!.reflect()
+    void film.rehearse(session.time).catch((e) => console.warn('Could not get everything ready ahead of time:', e)).then(() => {
+      ready.current = true
+      useGame.setState({ ready: true })
+    })
+  }, [film, session, works])
   const eye = useState(() => new THREE.Vector3())[0]
   const sharp = useState(() => new Sharpness())[0]
   const best = Math.min(quality.dpr, Math.sqrt(quality.pixels / (size.width * size.height)))
-  useEffect(() => setDpr(best * sharp.scale), [best, setDpr, sharp])
+  useEffect(() => setDpr(best), [best, setDpr])
   useFrame((_, delta) => {
-    if (!low && !full && !document.hidden && sharp.frame(delta)) setDpr(best * sharp.scale)
-    if (submerged.value) drip.current = 1
-    else drip.current = Math.max(0, drip.current - session.real / 1.7)
-    grade.uniforms.uDrip.value = submerged.value ? 0 : drip.current
+    if (!full && !document.hidden && sharp.frame(delta)) film.scale = picture.sharp = sharp.scale
+    film.drip = submerged.value ? 0 : wet.current
+    wet.current = submerged.value ? 1 : Math.max(0, wet.current - session.real / 1.7)
     const inside = session.playing && session.follow.eyes.on
-    motion?.follow(session.playing ? session.surf : BEACH, session.real, inside ? 0.8 : 0)
-    grade.uniforms.uTime.value = session.time % 100
-    const { uFocus, uLens } = grade.uniforms
-    uLens.value.set(camera.near, camera.far, camera.aspect)
+    film.motion?.follow(session.playing ? session.surf : BEACH, session.real, inside ? 0.8 : 0)
     // An eye finds everything sharp.
-    uFocus.value = inside ? camera.far : camera.position.distanceTo(session.playing ? eye.set(session.surf.x, session.surf.y + 1, session.surf.z) : BEACH)
-    composer.render()
+    film.focus = inside ? camera.far : camera.position.distanceTo(session.playing ? eye.set(session.surf.x, session.surf.y + 1, session.surf.z) : BEACH)
+    if (!ready.current) return
+    if (session.follow.cuts !== cuts.current) {
+      cuts.current = session.follow.cuts
+      film.dissolve(session.time)
+    }
+    film.render(session.time)
   }, Phase.draw)
   return null
 }
@@ -299,7 +315,7 @@ export function Meter({ show }: { show: (text: string) => void }) {
         `${Math.round(s.frames / (now - s.since))} fps · worst frame ${(s.worst * 1000).toFixed(0)} ms`,
         `${render.calls} draw calls · ${(render.triangles / 1000).toFixed(0)}k triangles`,
         `${memory.geometries} geometries · ${memory.textures} textures${heap ? ` · ${(heap.usedJSHeapSize / 1e6).toFixed(0)} MB script memory` : ''}`,
-        `resolution x${viewport.dpr.toFixed(2)}`,
+        `resolution x${(viewport.dpr * picture.sharp).toFixed(2)}`,
       ].join('\n'),
     )
     seen.current = { frames: 0, since: now, worst: 0 }

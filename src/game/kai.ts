@@ -47,7 +47,7 @@ export const LINES = {
 
 export type Cue = keyof typeof LINES
 
-export const TRICKS: Record<Move['trick'], string> = { bottom: 'Bottom turn', top: 'Top turn', cutback: 'Cutback', barrel: 'Barrel' }
+export const TRICKS: Record<Move['trick'], string> = { bottom: 'Bottom turn', top: 'Top turn', cutback: 'Cutback', barrel: 'Barrel', air: 'Air' }
 
 export const cueForScore = ({ score }: Card): Cue => (score >= 9 ? 'epic' : score >= 6.5 ? 'great' : score >= 3.5 ? 'good' : 'poor')
 

@@ -37,6 +37,8 @@ export class Session {
   /** Real seconds, for the camera and ripples. */
   time = 0
   real = 0
+  /** Which way the lens looks. The sound comes from there. */
+  ears = 0
   /** Strides taken on the beach. The drawing of him counts them. */
   gait = 0
   /** Game seconds this frame: shorter while a wave picks him up. */
@@ -75,6 +77,7 @@ export class Session {
     this.judge.onMove = (m) => {
       this.cheer(m.time ? `${TRICKS[m.trick]} ${m.time.toFixed(1)} s` : TRICKS[m.trick])
       if (m.trick === 'barrel') this.shout('out')
+      else if (m.trick === 'air') this.shout('turn', 5)
       else if (m.trick === 'cutback' && m.points > 0.4) this.shout('cutback', 8)
       else if (m.points > 0.45) this.shout('turn', 8)
     }
@@ -236,7 +239,7 @@ export class Session {
     this.time += this.real
     // Time stretches for a moment as the wave picks you up.
     const lifted = this.playing && surf.mode === 'prone' && surf.caught
-    this.slow = lerp(this.slow, lifted ? 0.45 : 1, damp(lifted ? 10 : 6, this.real))
+    this.slow = lerp(this.slow, lifted ? 0.72 : 1, damp(5, this.real))
     this.dt = this.real * this.slow
 
     const { splashes } = this.rider
@@ -256,13 +259,14 @@ export class Session {
       this.sharks.step(step, surf)
     }
     if (!this.playing) return
-    this.sound?.update(surf, this.judge.score)
+    this.sound?.update(surf, this.judge.score, this.ears)
     this.sound?.danger(this.sharks.threat(surf))
     const { hunter } = this.sharks
     this.follow.menace = hunter && !surf.caught ? { x: hunter.x, z: hunter.z, coming: hunter.state === 'charge' } : undefined
     this.watchKai()
     // The hardest smack of the frame is the one you hear.
-    const smack = Math.max(0, ...splashes.map((s) => s.speed * (0.4 + 6 * s.size)))
+    let smack = 0
+    for (const s of splashes) smack = Math.max(smack, s.speed * (0.4 + 6 * s.size))
     if (smack > 1.5 && this.time > this.smacked) {
       this.smacked = this.time + 0.09
       this.sound?.slap(clamp(smack / 7, 0.15, 1))
@@ -292,7 +296,9 @@ export class Session {
     } else if (e.type === 'missed') {
       this.say(e.message)
       this.shout('late', 15)
-    } else if (e.type === 'leap') this.sound?.crash(0.4)
+    } else if (e.type === 'launch') this.sound?.slap(0.45)
+    else if (e.type === 'land') this.sound?.land(clamp(e.hard / 7, 0.25, 1))
+    else if (e.type === 'leap') this.sound?.crash(0.4)
     else if (e.type === 'dive') {
       this.sound?.slap(0.7)
       this.later.push({ cue: 'dive', at: this.time + 2.8 })
@@ -311,6 +317,7 @@ export class Session {
     const dare = this.dared({ card, distance: ride.distance, made: !fell, fell, heat })
     const parts = [`${Math.round(ride.distance)} m`, `${Math.round(ride.topSpeed * 3.6)} km/h`]
     if (card.turns) parts.push(card.turns === 1 ? '1 turn' : `${card.turns} turns`)
+    if (card.air) parts.push(`${card.air.toFixed(1)} s in the air`)
     if (card.barrel > 0.5) parts.push(`${card.barrel.toFixed(1)} s in the barrel`)
     const note = record ? `Your best two waves yet: ${heat.toFixed(1)}` : longest ? 'Your longest ride yet' : ''
     const { won, times, doubled, up, out } = this.campaign.ride(card.score, this.bomb, fell)

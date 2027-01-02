@@ -106,7 +106,7 @@ export class Hair {
     geo.setAttribute('aLong', new THREE.InstancedBufferAttribute(long, 1))
     geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seed, 4))
 
-    this.uniforms = { ...uniforms, uNodes: { value: this.tex }, uStrands: { value: strandTexture() }, uWet: { value: 0 }, uHead: { value: new THREE.Vector3() }, uFine: { value: cropped ? 0.34 : 0.68 }, uCurl: { value: style.curl }, uCoil: { value: style.coil }, uRoot: { value: style.root }, uTip: { value: style.tip }, uSun: { value: style.sun } }
+    this.uniforms = { ...uniforms, uNodes: { value: this.tex }, uStrands: { value: strandTexture() }, uWet: { value: 0 }, uHead: { value: new THREE.Vector3() }, uFine: { value: this.fine = cropped ? 0.34 : 0.68 }, uCurl: { value: style.curl }, uCoil: { value: style.coil }, uRoot: { value: style.root }, uTip: { value: style.tip }, uSun: { value: style.sun } }
     const vertexShader = /* glsl */ `
       uniform highp sampler2D uNodes;
       uniform vec3 uHead;
@@ -190,7 +190,7 @@ export class Hair {
     this.mesh.castShadow = true
     // A shadow this soft needs only some of the strands.
     this.mesh.onBeforeShadow = () => void (geo.instanceCount = locks >> 2)
-    this.mesh.onAfterShadow = () => void (geo.instanceCount = locks)
+    this.mesh.onAfterShadow = () => void (geo.instanceCount = Math.round(locks * this.share))
     this.mesh.customDepthMaterial = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       uniforms: this.uniforms,
@@ -198,6 +198,14 @@ export class Hair {
       fragmentShader: 'uniform sampler2D uStrands; varying vec2 vUv; void main() { if (texture2D(uStrands, vUv).a < 0.4 || vUv.y > 0.9) discard; gl_FragColor = vec4(1.0); }',
     })
     this.mesh.frustumCulled = false
+  }
+
+  private share = 1
+  private fine: number
+  /** From far off a few thicker strands look the same as all of them, and cost much less. */
+  seenFrom(metres: number) {
+    this.share = THREE.MathUtils.lerp(1, 0.3, THREE.MathUtils.smoothstep(metres, 2.5, 8))
+    this.uniforms.uFine.value = this.fine / Math.sqrt(this.share)
   }
 
   /** How far the scalp is from the middle of the skull, in a direction given in head space. */

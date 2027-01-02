@@ -153,7 +153,7 @@ const fragmentShader = /* glsl */ `
       // Wet sand is a mirror at a low angle.
       vec3 nw = normalize(vec3(-s3.x * 0.05 + 0.025, 1.0, -s3.y * 0.05 + 0.025)), R = reflect(-V, nw);
       float fres = 0.03 + 0.97 * pow(1.0 - max(dot(nw, V), 0.0), 5.0);
-      col = mix(col, min(textureLod(uSky, vec3(R.x, abs(R.y), R.z), 1.5 + 3.0 * (1.0 - gloss)).rgb, vec3(2.0)), fres * gloss * 0.9);
+      col = mix(col, min(textureLod(uSky, vec3(R.x, abs(R.y), R.z), 3.0 * (1.0 - gloss)).rgb, vec3(2.0)), fres * gloss * 0.9);
       vec3 H = normalize(L + V); col += uSunCol * pow(max(dot(nw, H), 0.0), 260.0) * gloss * sun * 2.0;
     }
 

@@ -9,73 +9,21 @@ import { MAX_SHARKS } from '../world/shark'
 import type { OceanField } from './OceanField'
 import { noiseGLSL, sandGLSL } from './seabed'
 import { submerged } from './Underwater'
+import { PATCHES, WindSea } from './WindSea'
 import { MAX_WAVES, surfaceGLSL, syncWaves, waveUniforms, wavesGLSL } from './wavesGLSL'
 
 const FOAM_SIZE = 72 // metres of sea remembered around the player
 const FOAM_RES = 640
 
-// --- Small waves: a real wind-sea spectrum, summed on the GPU into tiling slope maps ---
-const TILES = [21, 4.7]
-const COMPONENTS = 44
 /** Beyond this the grid is too coarse to carry the small waves, and the shading takes them over. */
-const rippleGLSL = 'float ripples(vec2 g) { return 1.0 - smoothstep(12.0, 42.0, length(g - uSwellEye)); }'
+const rippleGLSL = 'float ripples(vec2 g, vec2 reach) { return 1.0 - smoothstep(reach.x, reach.y, length(g - uSwellEye)); }'
 
-class Chop {
-  readonly maps: THREE.Texture[]
-  private targets: THREE.WebGLRenderTarget[]
-  private quads: FullQuad[]
-
-  constructor() {
-    let seed = 5
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
-    this.targets = TILES.map(() => {
-      const t = new THREE.WebGLRenderTarget(256, 256, {
-        type: THREE.HalfFloatType, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
-        generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, depthBuffer: false,
-      })
-      t.texture.anisotropy = 8
-      return t
-    })
-    this.maps = this.targets.map((t) => t.texture)
-    this.quads = TILES.map((tile, c) => {
-      const waves: THREE.Vector4[] = []
-      const [lo, hi] = c === 0 ? [2, 17] : [4, 40]
-      while (waves.length < COMPONENTS) {
-        const r = lo * Math.pow(hi / lo, rnd())
-        // Mostly rolling in with the swell, with a little offshore texture against it.
-        const a = Math.PI / 2 + (rnd() + rnd() + rnd() - 1.5) * 1.5 + (rnd() < 0.25 ? Math.PI : 0)
-        const kx = Math.round(Math.cos(a) * r)
-        const ky = Math.round(Math.sin(a) * r)
-        const n = Math.hypot(kx, ky)
-        if (!n) continue
-        const k = (n * Math.PI * 2) / tile
-        const slope = (c === 0 ? 0.021 : 0.026) * Math.pow(n / lo, -0.12)
-        waves.push(new THREE.Vector4(kx, ky, slope / k, rnd() * Math.PI * 2))
-      }
-      return new FullQuad(
-        { uC: { value: waves }, uTime: { value: 0 }, uTile: { value: tile } },
-        /* glsl */ `
-        uniform vec4 uC[${COMPONENTS}]; uniform float uTime; uniform float uTile; varying vec2 vUv;
-        void main() {
-          float h = 0.0; vec2 s = vec2(0.0);
-          for (int i = 0; i < ${COMPONENTS}; i++) {
-            vec2 k = uC[i].xy * 6.28318 / uTile; float m = length(k);
-            float ph = dot(uC[i].xy, vUv) * 6.28318 - sqrt(9.81 * m + 7.4e-5 * m * m * m) * uTime + uC[i].w;
-            h += uC[i].z * sin(ph); s += uC[i].z * k * cos(ph);
-          }
-          gl_FragColor = vec4(h, s, dot(s, s));
-        }`,
-      )
-    })
-  }
-
-  update(renderer: THREE.WebGLRenderer, time: number) {
-    this.quads.forEach((q, i) => {
-      q.uniforms.uTime.value = time
-      q.render(renderer, this.targets[i])
-    })
-  }
-}
+/** Where to look in each patch of wind waves. The second and third are turned, so their repeats never fall in line. */
+const patchGLSL = /* glsl */ `
+  const mat2 TURN1 = mat2(0.8, 0.6, -0.6, 0.8), TURN2 = mat2(0.28, 0.96, -0.96, 0.28);
+  vec2 patch0(vec2 g) { return g / ${PATCHES[0].tile.toFixed(2)}; }
+  vec2 patch1(vec2 g) { return TURN1 * g / ${PATCHES[1].tile.toFixed(2)}; }
+  vec2 patch2(vec2 g) { return TURN2 * g / ${PATCHES[2].tile.toFixed(2)}; }`
 
 // --- The surface ---
 const vertexShader = /* glsl */ `
@@ -84,22 +32,24 @@ const vertexShader = /* glsl */ `
   ${sandGLSL}
   ${surfaceGLSL}
   ${rippleGLSL}
-  uniform sampler2D uChop0; uniform vec4 uBoard;
-  varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying float vRise; varying float vLip;
-  /** The small rise and fall on top of the waves. Its slope is added per pixel: worked out here, it would show the grid. */
-  float small(vec2 g) {
-    // Thin sheets of water running up the sand and sliding back.
-    // Ripples and tide settle under the board, so water never washes through it.
-    float near = smoothstep(82.0, 100.0, g.y), calm = smoothstep(1.0, 4.5, length(g - uBoard.xy));
-    float y = near * mix(1.0, calm, uBoard.w) * (0.13 * sin(uTime * 0.62 + sin(g.x * 0.045) * 2.2 + sin(g.x * 0.16) * 0.5) + 0.035 * sin(uTime * 1.7 + g.x * 0.21));
-    return y + texture2D(uChop0, g / ${TILES[0].toFixed(1)}).x * (1.0 - 0.8 * near) * mix(0.15, 1.0, calm) * ripples(g);
-  }
+  ${patchGLSL}
+  uniform sampler2D uShift0; uniform sampler2D uShift1; uniform vec4 uBoard;
+  varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying vec2 vFace; varying float vRise; varying float vLip;
   void main() {
     vec2 g = (modelMatrix * vec4(position, 1.0)).xz;
     float r, l, e = 0.05;
     vec3 px = waveSurface(g + vec2(e, 0.0), r, l), pz = waveSurface(g + vec2(0.0, e), r, l), p = waveSurface(g, r, l);
     vN = cross(pz - p, px - p);
-    p.y += small(g);
+    // Measured down the face as well as along it, so ripples are not pulled out smooth where it is steep.
+    vFace = vec2(g.x, g.y - p.y);
+    // Ripples and tide settle under the board, so water never washes through it.
+    float near = smoothstep(82.0, 100.0, g.y), calm = smoothstep(1.0, 4.5, length(g - uBoard.xy));
+    // Thin sheets of water running up the sand and sliding back.
+    p.y += near * mix(1.0, calm, uBoard.w) * (0.13 * sin(uTime * 0.62 + sin(g.x * 0.045) * 2.2 + sin(g.x * 0.16) * 0.5) + 0.035 * sin(uTime * 1.7 + g.x * 0.21));
+    // The wind's waves, as far out as the grid can hold them. Their slope is added per pixel: worked out here, it would show the grid.
+    float sway = (1.0 - 0.8 * near) * mix(1.0, mix(0.15, 1.0, calm), uBoard.w), big = sway * ripples(g, vec2(18.0, 46.0)), fine = sway * ripples(g, vec2(5.0, 13.0));
+    if (big > 0.0) p += texture2D(uShift0, patch0(g)).xyz * big;
+    if (fine > 0.0) { vec3 s = texture2D(uShift1, patch1(vFace)).xyz; p += vec3(0.8 * s.x + 0.6 * s.z, s.y, 0.8 * s.z - 0.6 * s.x) * fine; }
     vRise = r; vLip = l; vWorld = p; vGrid = g;
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   }`
@@ -108,72 +58,84 @@ const fragmentShader = /* glsl */ `
   ${wavesGLSL}
   ${noiseMapGLSL}
   ${sandGLSL}
-  uniform sampler2D uChop0; uniform sampler2D uChop1; uniform sampler2D uFoamTex; uniform sampler2D uFoamMap;
-  uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; uniform vec4 uSharks[MAX_SHARKS]; uniform vec3 uSwims[MAX_SHARKS]; uniform float uWake; // board: x, z, heading, visible
+  ${patchGLSL}
+  uniform sampler2D uSlope0; uniform sampler2D uSlope1; uniform sampler2D uSlope2; uniform sampler2D uFoamTex; uniform sampler2D uFoamMap;
+  uniform samplerCube uMirror; uniform samplerCube uSky; uniform vec2 uFoamCenter; uniform vec4 uBoard; uniform vec4 uSharks[MAX_SHARKS]; uniform vec3 uSwims[MAX_SHARKS]; uniform float uWake; // board: x, z, heading, visible
   uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uSkyCol; uniform float uUnder;
-  varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying float vRise; varying float vLip;
+  varying vec3 vWorld; varying vec3 vN; varying vec2 vGrid; varying vec2 vFace; varying float vRise; varying float vLip;
+
+  /** What the bottom is made of: pale sand, with dark reef taking over further out. */
+  vec3 bedColour(vec2 p, float depth) {
+    float n1 = vnoise(p * 0.055 + 4.0) * 0.6 + vnoise(p * 0.17 + 11.0) * 0.4, n2 = vnoise(p * 0.55), n3 = vnoise(p * 1.9 + 3.0), n4 = vnoise(p * 6.1);
+    float reef = smoothstep(0.42, 0.60, n1 + (n2 - 0.5) * 0.16 + 0.24 * smoothstep(74.0, 20.0, p.y)) * smoothstep(0.5, 1.7, depth);
+    vec3 rock = mix(vec3(0.022, 0.030, 0.022), vec3(0.15, 0.125, 0.065), smoothstep(0.28, 0.85, n2 * 0.45 + n3 * 0.35 + n4 * 0.20));
+    vec3 sand = vec3(0.50, 0.42, 0.30) * (0.80 + 0.22 * n3 + 0.16 * (vnoise(vec2(p.x * 0.7 + n2 * 2.0, p.y * 4.6)) - 0.5));
+    return mix(sand, rock, reef);
+  }
+
+  vec4 flute(sampler2D map, vec2 k, float run, vec2 hx, vec2 hy) { return textureGrad(map, vFace * k + vec2(0.0, uTime * run), hx * k, hy * k); }
+
   void main() {
     vec3 toEye = cameraPosition - vWorld; float dist = length(toEye); vec3 V = toEye / dist, L = uSunDir;
     vec3 Ng = normalize(vN);
     bool under = dot(Ng, V) < 0.0;
     if (under) Ng = -Ng;
 
-    vec4 c0 = texture2D(uChop0, vGrid / ${TILES[0].toFixed(1)}), c1 = texture2D(uChop1, mat2(0.8, 0.6, -0.6, 0.8) * vGrid / ${TILES[1].toFixed(1)});
-    vec2 s1 = mat2(0.8, -0.6, 0.6, 0.8) * c1.yz;
-    // Gusts leave some patches glassy and others ruffled.
-    float gust = smoothstep(0.3, 0.75, fbm(vGrid * 0.035 + uTime * 0.02));
-    vec2 slope = c0.yz * 0.9 + s1 * mix(0.35, 0.9, gust);
-    // Water is drawn up the face, stretching ripples into streaks.
+    // --- shape: wind waves of every size, tilting the surface ---
+    vec2 gx = dFdx(vGrid), gy = dFdy(vGrid), hx = dFdx(vFace), hy = dFdy(vFace); // for looking things up inside branches
     float face = smoothstep(0.12, 0.6, vRise);
-    // Streaks finer than a pixel would crawl and flicker, so each size fades out before that.
-    vec2 gx = dFdx(vGrid), gy = dFdy(vGrid);
-    float pixel = max(length(gx), length(gy));
-    vec3 seen = 1.0 - smoothstep(vec3(0.12), vec3(0.4), pixel * vec3(7.0, 19.0, 2.1));
-    if (face > 0.0) slope.x += face * ((vnoise(vec2(vGrid.x * 7.0, vGrid.y * 0.9 + uTime)) - 0.5) * 0.34 * seen.x + (vnoise(vec2(vGrid.x * 19.0, vGrid.y * 2.6 + uTime * 2.0)) - 0.5) * 0.2 * seen.y + (vnoise(vec2(vGrid.x * 2.1, vGrid.y * 0.35)) - 0.5) * 0.25 * seen.z);
-    // Finer wrinkles riding on the streaks: without them a steep face looks like plastic.
-    vec4 c2 = texture2D(uChop1, vec2(vGrid.x * 0.47, vGrid.y * 0.19 + uTime * 0.05));
-    slope += face * vec2(c2.y * 0.75, c2.z * 0.45);
-    // Cat's paws: ripples a hand wide and less, only near enough to see. They break the sun into sparks.
-    // Measured down the face as well as along it, so they are not pulled out smooth where it is steep.
-    vec2 sg = vec2(vGrid.x, vGrid.y - vWorld.y);
-    vec4 c3 = texture2D(uChop1, mat2(0.28, 0.96, -0.96, 0.28) * sg * 0.83 + uTime * vec2(0.031, 0.017)), c4 = texture2D(uChop1, mat2(0.92, -0.39, 0.39, 0.92) * sg * 2.35 - uTime * vec2(0.05, 0.038));
-    float fine = mix(0.30, 0.75, gust) * (1.0 + 0.5 * face);
-    slope += (mat2(0.28, -0.96, 0.96, 0.28) * c3.yz * 0.62 + mat2(0.92, 0.39, -0.39, 0.92) * c4.yz * 0.42) * fine;
-    slope *= ${LOOK.chop.toFixed(2)};
-    vec3 N = normalize(Ng - vec3(slope.x, 0.0, slope.y));
+    // Gusts leave some patches glassy and others ruffled.
+    float gust = smoothstep(0.28, 0.72, vnoise(vGrid * 0.035 + uTime * 0.03) * 0.6 + vnoise(vGrid * 0.11 - uTime * 0.05) * 0.4);
+    vec4 c0 = texture2D(uSlope0, patch0(vGrid)), c1 = texture2D(uSlope1, patch1(vFace)), c2 = texture2D(uSlope2, patch2(vFace));
+    float a1 = mix(0.70, 1.15, gust), a2 = mix(0.42, 1.10, gust) * (1.0 + 0.35 * face);
+    vec2 slope = c0.xy + c1.xy * TURN1 * a1 + c2.xy * TURN2 * a2;
+    float lost = max(c0.z - dot(c0.xy, c0.xy), 0.0) + max(c1.z - dot(c1.xy, c1.xy), 0.0) * a1 * a1 + max(c2.z - dot(c2.xy, c2.xy), 0.0) * a2 * a2;
+    if (face > 0.0) {
+      // Water is drawn up the face as the wave stands, pulling ripples out into long flutes.
+      vec4 f1 = flute(uSlope1, vec2(1.15, 0.16) / ${PATCHES[1].tile.toFixed(2)}, 0.019, hx, hy), f2 = flute(uSlope2, vec2(0.78, 0.15) / ${PATCHES[2].tile.toFixed(2)}, 0.070, hx, hy);
+      slope += face * vec2(f1.x * 1.25 + f2.x * 0.85, (f1.y + f2.y) * 0.18);
+      lost += face * (max(f1.z - dot(f1.xy, f1.xy), 0.0) + max(f2.z - dot(f2.xy, f2.xy), 0.0)) * 0.4;
+    }
+    vec3 Tx = normalize(vec3(Ng.y, -Ng.x, 0.0)), Tz = cross(Tx, Ng);
+    vec3 N = normalize(Ng - Tx * slope.x - Tz * slope.y);
     // Detail lost to distance becomes roughness, so far water shimmers instead of flickering.
-    float lost = max(c0.w - dot(c0.yz, c0.yz), 0.0) * 0.06 + max(c1.w - dot(c1.yz, c1.yz), 0.0) * 0.8 + (max(c3.w - dot(c3.yz, c3.yz), 0.0) * 0.38 + max(c4.w - dot(c4.yz, c4.yz), 0.0) * 0.18) * fine * fine;
-    float rough2 = 0.0005 + lost;
+    float rough2 = 0.0005 + lost, rough = sqrt(rough2);
+    // Of all the small tilts too far off to see, the ones turned this way fill more of the view.
+    N = normalize(N + vec3(V.x, 0.0, V.z) * rough * 0.9 * (1.0 - smoothstep(0.0, 0.5, V.y)));
 
+    // --- reflection ---
     float NV = max(dot(N, V), 0.02), NL = max(dot(N, L), 0.0);
-    float fres = 0.02 + 0.98 * pow(1.0 - NV, 5.0) / (1.0 + 22.0 * rough2);
+    float fres = 0.02 + 0.98 * pow(1.0 - NV, 5.0 * exp(-2.69 * rough)) / (1.0 + 22.7 * rough * rough2 / (rough + 0.02));
     vec3 R = reflect(-V, N);
-    float lod = clamp(log2(1.0 + sqrt(rough2) * 90.0), 0.0, 7.0);
-    vec3 sky = textureLod(uSky, vec3(R.x, abs(R.y) + 0.01, R.z), lod).rgb;
-    sky = min(sky, vec3(3.5));
-    // Steep faces mirror the water in front of them rather than the sky.
-    vec3 refl = mix(vec3(0.035, 0.12, 0.14), sky, smoothstep(-0.22, 0.12, R.y));
+    float lod = clamp(log2(1.0 + rough * 240.0), 0.0, 7.0);
+    vec3 sky = min(textureLod(uMirror, vec3(R.x, abs(R.y) + 0.01, R.z), lod).rgb, vec3(3.5));
 
-    // Looking down into the water: sand showing through, tinted by depth.
-    float bed = sandHeight(vGrid), depth = max(vWorld.y - bed, 0.0);
-    float path = depth * (1.0 + 0.8 / max(V.y + 0.25, 0.3));
-    vec3 absorb = ${rgb(LOOK.loss)};
-    float reef = smoothstep(0.52, 0.66, fbm(vGrid * 0.06 + 4.0)) * smoothstep(0.7, 2.0, depth);
-    float ca = 1.0 - abs(vnoise(vGrid * 4.6 + uTime * 0.6 + c0.yz * 3.0) - vnoise(vGrid * 5.3 - uTime * 0.55 + 8.0));
-    vec3 sand = mix(vec3(0.52, 0.43, 0.30), vec3(0.07, 0.085, 0.055), reef) * (0.75 + 0.5 * pow(ca, 5.0) * exp(-depth * 1.1));
+    // --- into the water ---
     vec3 light = uSunCol * max(L.y, 0.0) * 0.9 + uSkyCol * 0.8;
-    vec3 T = exp(-absorb * path);
-    vec3 body = ${rgb(LOOK.deep)} * light * 0.9;
-    vec3 inner = sand * light * T + body * (1.0 - T);
+    vec3 absorb = ${rgb(LOOK.loss)}, deep = ${rgb(LOOK.deep)};
+    vec3 I = refract(-V, N, 0.75);
+    float bed = sandHeight(vWorld.xz), depth = max(vWorld.y - bed, 0.0), down = max(-I.y, 0.30), path = min(depth / down, 40.0);
+    vec2 hit = vWorld.xz + I.xz * min(path, 9.0);
+    // The same ripples that bend the view also focus the sun on the bottom.
+    float ca = 1.0 - abs(vnoise(hit * 1.9 + uTime * 0.5 + c0.xy * 3.0) - vnoise(hit * 2.3 - uTime * 0.45 + 8.0));
+    vec3 T = exp(-absorb * (path + depth * 0.8));
+    vec3 inner = bedColour(hit, depth) * light * (0.72 + 0.75 * pow(ca, 7.0) * exp(-depth * 0.35)) * T;
+    // Water itself is dark. What light it sends back comes from just below the surface, so looking along is brighter than looking down.
+    inner += deep * light * (1.0 - exp(-absorb * path * 1.4)) * mix(1.9, 0.75, smoothstep(0.25, 0.95, -I.y));
 
-    // Sun coming through the wave from behind. The crest is thin and glows turquoise; the foot is deep and stays blue.
-    float thick = mix(8.0, 0.35, smoothstep(0.10, 1.05, vRise)) * (1.0 - 0.6 * vLip);
-    float through = pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 2.0) * smoothstep(0.05, 0.5, vRise);
-    vec3 glow = uSunCol * exp(-vec3(1.15, 0.24, 0.20) * thick) * ${rgb(LOOK.glow)} * through * mix(0.36, 0.26, vLip);
-    // Uneven water bends the light into soft vertical bands.
-    float lens = dot(slope, vec2(1.5, 2.1)); lens = lens / (1.0 + abs(lens) * (lens < 0.0 ? 1.7 : 0.7));
-    if (through > 0.0) glow *= 0.62 + 0.5 * vnoise(vec2(vGrid.x * 1.3, vGrid.y * 0.5 + uTime * 0.3)) + 0.3 * vnoise(vec2(vGrid.x * 5.5, vGrid.y * 1.3 + uTime * 0.7)) + lens;
-    inner = mix(inner, inner * 0.42, face * (1.0 - vLip)) + glow;
+    // Sun coming through the wave from behind: gold-green where the crest is thin, lost in blue where it is thick.
+    float through = 0.0;
+    if (vRise > 0.03) {
+      float f = clamp(vRise / 1.35, 0.02, 0.985), thick = 5.2 * log(1.0 / sqrt(f) + sqrt(1.0 / f - 1.0)) * (1.0 - 0.72 * vLip) + 0.25;
+      float ahead = clamp(dot(-V, normalize(L + 0.35 * (N - Ng))) * 0.5 + 0.5, 0.0, 1.0);
+      through = (0.30 * ahead * ahead + 0.70 * pow(ahead, 7.0)) * smoothstep(0.03, 0.35, vRise);
+      // Ridges on the surface gather and spread the light into soft upright bands.
+      float lens = clamp(1.0 + dot(slope, vec2(1.9, 2.6)), 0.25, 2.1);
+      float cloudy = 0.62 + 0.38 * vnoise(vec2(vFace.x * 0.9, vFace.y * 0.32 + uTime * 0.25)) + 0.30 * (vnoise(vec2(vFace.x * 3.7, vFace.y * 0.7 + uTime * 0.5)) - 0.5);
+      inner += uSunCol * ${rgb(LOOK.glow)} * exp(-(vec3(0.50, 0.085, 0.13) + 0.20) * thick) * through * lens * cloudy;
+    }
+    // Steep faces mirror the water in front of them rather than the sky.
+    vec3 refl = mix(inner * 0.7 + sky * 0.16, sky, smoothstep(-0.16, 0.10, R.y));
 
     // --- foam ---
     vec2 fm = (vGrid - uFoamCenter) / ${FOAM_SIZE.toFixed(1)} + 0.5;
@@ -232,27 +194,26 @@ const fragmentShader = /* glsl */ `
     dens = max(dens, shoreZone * (1.0 - smoothstep(0.015, 0.075, depth)) * 0.85);
     dens = max(dens, shoreZone * (1.0 - smoothstep(0.05, 0.5, depth)) * (0.16 + 0.34 * smoothstep(0.35, 0.7, vnoise(vGrid * vec2(0.12, 0.5) + uTime * 0.05))));
 
-    vec2 drift = vec2(vnoise(vGrid * 0.3 + uTime * 0.1), vnoise(vGrid * 0.3 + 9.0 - uTime * 0.1)) * 0.5;
-    // On the steep front of white water, measured down the front as well, or the texture smears into strings.
-    vec2 fg = vGrid + vec2(0.25, -1.0) * vWorld.y * whiteFront;
-    vec2 f1 = fg * 0.21 + drift * 0.21;
-    float t1 = texture2D(uFoamTex, f1).r, t2 = texture2D(uFoamTex, fg.yx * 0.53 + 0.37).r, t3 = texture2D(uFoamTex, fg * 1.37 + drift).r;
-    float lace = t1 * 0.52 + t2 * 0.30 + t3 * 0.18;
-    // Old foam is not patches but a net: bubbles gather along the seams between the cells of rising water.
-    if (dist < 60.0) {
-      vec2 n = fg * vec2(1.0, 0.72) + vec2(t1, t2) * 0.55;
-      float net1 = abs(vnoise(n * 1.5) - vnoise(n * 1.5 + 17.3)), net2 = abs(vnoise(n * 4.1 + 5.0) - vnoise(n * 4.1 + 31.7));
-      float net = max(1.0 - net1 * 5.5, (1.0 - net2 * 5.0) * 0.72);
-      lace = mix(mix(lace, clamp(net, 0.0, 1.0) * 0.50 + lace * 0.52, 1.0 - smoothstep(35.0, 60.0, dist)), lace, smoothstep(0.55, 0.95, dens));
+    float foam = 0.0, froth = 0.0, lace = 0.5;
+    vec2 fg = vGrid, drift = vec2(0.0);
+    if (dens > 0.004) {
+      drift = vec2(vnoise(vGrid * 0.3 + uTime * 0.1), vnoise(vGrid * 0.3 + 9.0 - uTime * 0.1)) * 0.5;
+      // On the steep front of white water, measured down the front as well, or the texture smears into strings.
+      fg = vGrid + vec2(0.25, -1.0) * vWorld.y * whiteFront;
+      // Bubbles gathered by the turning water, at three sizes. Every value is as common as any other, so dens is the share that is covered.
+      float t1 = textureGrad(uFoamTex, fg * 0.145 + drift * 0.12, gx * 0.145, gy * 0.145).r, t2 = textureGrad(uFoamTex, TURN1 * fg * 0.37 + 0.37, TURN1 * gx * 0.37, TURN1 * gy * 0.37).g, t3 = textureGrad(uFoamTex, TURN2 * fg * 1.15 + drift * 0.3, TURN2 * gx * 1.15, TURN2 * gy * 1.15).b;
+      lace = 1.0 / (1.0 + exp((0.5 - (t1 * 0.46 + t2 * 0.34 + t3 * 0.20)) * 9.5));
+      float soft = mix(0.10, 0.45, smoothstep(5.0, 60.0, dist)), line = 1.0 - dens;
+      // How deep the froth is here: a film at its edges, thick in the middle.
+      froth = clamp((lace - line) / 0.45, 0.0, 1.0);
+      foam = smoothstep(line - soft, line + soft, lace) * smoothstep(0.0, 0.08, dens) * mix(0.14, 1.0, sqrt(froth));
+      foam = max(foam, smoothstep(0.78, 1.08, dens));
     }
-    float soft = mix(0.07, 0.42, smoothstep(10.0, 80.0, dist)), line = 1.0 - dens * 1.05;
-    // How deep the froth is here: a film at its edges, thick in the middle.
-    float froth = clamp((lace - line) / 0.42, 0.0, 1.0);
-    float foam = smoothstep(line - soft, line + soft, lace) * smoothstep(0.0, 0.08, dens) * mix(0.42, 1.0, froth);
-    foam = max(foam, smoothstep(0.72, 1.05, dens));
+    // Round every patch lies a skin of fine bubbles, too thin to be white.
+    if (dens > 0.004) foam = max(foam, 0.20 * smoothstep(0.02, 0.5, dens) * smoothstep(1.0 - dens * 1.9, 1.1, lace) * (1.0 - smoothstep(30.0, 90.0, dist)));
     // Air bubbles under and around the foam turn the water milky.
     float milk = clamp(laid * 0.75 + whiteFront, 0.0, 1.0) * (1.0 - foam * 0.5);
-    inner = mix(inner, vec3(0.16, 0.36, 0.36) * light, milk * 0.6);
+    inner = mix(inner, vec3(0.13, 0.27, 0.26) * light, milk * 0.55);
 
     // Board and rider: contact shadow, stretched away from the sun.
     float shadow = (1.0 - smoothstep(0.75, 1.35, length(bl / vec2(0.36, 1.25)))) * 0.75;
@@ -266,13 +227,13 @@ const fragmentShader = /* glsl */ `
       // From below. Straight up is a bright round window on the whole sky; beyond its edge the surface is a mirror of the deep.
       if (!under) N = -N;
       N = normalize(mix(N, -Ng * (under ? -1.0 : 1.0), smoothstep(6.0, 30.0, dist) * 0.5));
-      vec3 I = -V, out1 = refract(I, N, 1.333);
+      vec3 out1 = refract(-V, N, 1.333);
       float ci = max(dot(V, N), 0.0), st2 = 1.777 * (1.0 - ci * ci), ct = sqrt(max(1.0 - st2, 0.0));
       float rs = (1.333 * ci - ct) / (1.333 * ci + ct), rp = (1.333 * ct - ci) / (1.333 * ct + ci), mirror = st2 >= 1.0 ? 1.0 : clamp(0.5 * (rs * rs + rp * rp), 0.0, 1.0);
       vec3 seen = min(textureLod(uSky, vec3(out1.x, max(out1.y, 0.02), out1.z), 1.5).rgb, vec3(9.0)) * vec3(0.86, 0.98, 1.0);
       seen += uSunCol * 7.0 * pow(max(dot(out1, L), 0.0), 420.0) + uSunCol * 0.35 * pow(max(dot(out1, L), 0.0), 14.0);
-      vec3 back = reflect(I, N), deep = mix(vec3(0.020, 0.150, 0.175), vec3(0.055, 0.260, 0.265), smoothstep(-0.7, 0.1, back.y) * 0.6 + 0.4 * smoothstep(0.0, 1.0, dot(back, vec3(L.x, 0.0, L.z))));
-      vec3 c = mix(seen, deep, mirror);
+      vec3 back = reflect(-V, N), dim = mix(vec3(0.020, 0.150, 0.175), vec3(0.055, 0.260, 0.265), smoothstep(-0.7, 0.1, back.y) * 0.6 + 0.4 * smoothstep(0.0, 1.0, dot(back, vec3(L.x, 0.0, L.z))));
+      vec3 c = mix(seen, dim, mirror);
       // Foam overhead lets some light through, and is brightest at its thin edges.
       vec3 fromBelow = (uSunCol * 0.17 + uSkyCol * 0.5) * vec3(0.60, 0.92, 0.95) * mix(1.15, 0.55, froth);
       c = mix(c, fromBelow, foam * 0.92);
@@ -284,17 +245,18 @@ const fragmentShader = /* glsl */ `
     vec3 col = inner * (1.0 - fres) + refl * fres * (1.0 - shadow * 0.5);
 
     // Sun glitter (GGX).
-    vec3 H = normalize(L + V); float nh = max(dot(N, H), 0.0), a2 = rough2 + 0.0002;
-    float D = a2 / (3.14159 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+    vec3 H = normalize(L + V); float nh = max(dot(N, H), 0.0), tight = rough2 + 0.0002;
+    float D = tight / (3.14159 * pow(nh * nh * (tight - 1.0) + 1.0, 2.0));
     float fh = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
     col += uSunCol * min(D * fh * 0.25 / max(NV * 0.7 + 0.3, 0.1), 60.0) * step(0.0, dot(Ng, L)) * smoothstep(0.0, 0.08, NL) * (1.0 - foam) * (1.0 - shadow);
 
     // Foam is thousands of bubbles: matt, bright, a little translucent, and raised enough to shade itself.
     if (foam > 0.004) {
-      vec2 sunward = normalize(L.xz) * 0.09;
-      float relief = (lace - textureGrad(uFoamTex, f1 + sunward * 0.21, gx * 0.21, gy * 0.21).r * 0.52 - textureGrad(uFoamTex, (fg + sunward).yx * 0.53 + 0.37, gx.yx * 0.53, gy.yx * 0.53).r * 0.30 - textureGrad(uFoamTex, (fg + sunward * 0.4) * 1.37 + drift, gx * 1.37, gy * 1.37).r * 0.18);
-      float tex = textureGrad(uFoamTex, fg * 0.9, gx * 0.9, gy * 0.9).r, bumps = textureGrad(uFoamTex, fg * 0.33 + uTime * 0.01, gx * 0.33, gy * 0.33).r;
-      vec3 Nf = normalize(Ng + (vec3(tex, bumps, t2) - 0.5) * 0.5);
+      vec2 sunward = normalize(L.xz) * 0.05;
+      float s1 = textureGrad(uFoamTex, (fg + sunward) * 0.145 + drift * 0.12, gx * 0.145, gy * 0.145).r, s2 = textureGrad(uFoamTex, TURN1 * (fg + sunward * 0.5) * 0.37 + 0.37, gx * 0.37, gy * 0.37).g;
+      float relief = lace - 1.0 / (1.0 + exp((0.5 - (s1 * 0.46 + s2 * 0.34 + 0.10)) * 9.5));
+      float tex = textureGrad(uFoamTex, fg * 0.9, gx * 0.9, gy * 0.9).b, bumps = textureGrad(uFoamTex, fg * 0.33 + uTime * 0.01, gx * 0.33, gy * 0.33).g;
+      vec3 Nf = normalize(Ng + (vec3(tex, bumps, lace) - 0.5) * 0.5);
       float wrap = clamp(dot(Nf, L) * 0.6 + 0.4 + relief * (1.0 - smoothstep(12.0, 45.0, dist)) * 0.9, 0.0, 1.3);
       // Heaped-up water is all billows: each one bright towards the sun, blue-grey in the folds.
       float fold = 1.0;
@@ -312,7 +274,7 @@ const fragmentShader = /* glsl */ `
       col = mix(col, fc * (1.0 - shadow * 0.7), foam * 0.95);
     }
 
-    vec3 hz = textureLod(uSky, normalize(vec3(-V.x, 0.02, -V.z)), 3.0).rgb;
+    vec3 hz = textureLod(uSky, normalize(vec3(-V.x, 0.02, -V.z)), 1.0).rgb;
     col = mix(col, min(hz, vec3(2.0)), 1.0 - exp(-dist * dist / 1.3e6));
     float alpha = smoothstep(0.0, 0.035, depth + (lace - 0.5) * 0.02);
     gl_FragColor = vec4(col, alpha);
@@ -320,7 +282,7 @@ const fragmentShader = /* glsl */ `
 
 export class Ocean {
   readonly mesh: THREE.Mesh
-  private chop = new Chop()
+  private wind: WindSea
   private uniforms: Record<string, THREE.IUniform>
   private foam: THREE.WebGLRenderTarget[]
   private lay: FullQuad
@@ -328,8 +290,9 @@ export class Ocean {
   private wake: { x: number; z: number } | undefined
   private field: OceanField
 
-  constructor(parent: THREE.Object3D, field: OceanField, sky: THREE.Texture, foamTex: THREE.Texture, detail = 1) {
+  constructor(renderer: THREE.WebGLRenderer, parent: THREE.Object3D, field: OceanField, mirror: THREE.Texture, foamTex: THREE.Texture, detail = 1, ripples = 256) {
     this.field = field
+    this.wind = new WindSea(renderer, ripples, 0.0038 * LOOK.chop)
     foamTex.wrapS = foamTex.wrapT = THREE.RepeatWrapping
     foamTex.anisotropy = 8
     const target = () => new THREE.WebGLRenderTarget(FOAM_RES, FOAM_RES, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false })
@@ -337,12 +300,12 @@ export class Ocean {
     this.uniforms = {
       ...shared,
       ...waveUniforms(field),
-      uChop0: { value: this.chop.maps[0] },
-      uChop1: { value: this.chop.maps[1] },
+      uShift0: { value: this.wind.shift[0] }, uShift1: { value: this.wind.shift[1] },
+      uSlope0: { value: this.wind.slope[0] }, uSlope1: { value: this.wind.slope[1] }, uSlope2: { value: this.wind.slope[2] },
       uFoamTex: { value: foamTex },
       uFoamMap: { value: this.foam[0].texture },
       uFoamCenter: { value: this.centre },
-      uSky: { value: sky },
+      uMirror: { value: mirror }, uSky: shared.uSky,
       uBoard: { value: new THREE.Vector4() },
       uSharks: { value: Array.from({ length: MAX_SHARKS }, () => new THREE.Vector4()) },
       uSwims: { value: Array.from({ length: MAX_SHARKS }, () => new THREE.Vector3()) },
@@ -430,7 +393,7 @@ export class Ocean {
     // The shaders think in terms of where water rests, not where a wave has carried it.
     const board = { ...rider, ...this.field.restAt(rider.x, rider.z) }
     ;(u.uBoard.value as THREE.Vector4).set(board.x, board.z, board.heading, board.visible)
-    this.chop.update(renderer, time)
+    this.wind.update(renderer, time)
 
     // Foam stays where it was laid, so shift the remembered patch as the player moves.
     const texel = FOAM_SIZE / FOAM_RES

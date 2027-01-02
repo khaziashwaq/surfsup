@@ -32,6 +32,7 @@ export type Hud = {
 
 type State = {
   phase: Phase
+  ready: boolean // everything is loaded, and has been drawn once
   hud: Hud
   fade: number // goes up each time the picture should fade in from dark
   muted: boolean
@@ -40,7 +41,7 @@ type State = {
 
 export const emptyHud: Hud = { hint: '', urgent: false, arms: undefined, speed: undefined, distance: 0, result: undefined, toast: '', score: undefined, move: '', kai: '', level: 1, name: '', points: 0, need: 1, boards: 0, times: 1, worth: undefined, banner: undefined, danger: 0, next: '' }
 
-export const useGame = create<State>(() => ({ phase: 'title', hud: emptyHud, fade: 0, muted: false, stats: false }))
+export const useGame = create<State>(() => ({ phase: 'title', ready: false, hud: emptyHud, fade: 0, muted: false, stats: false }))
 
 export const setHud = (next: Hud) => {
   const now = useGame.getState().hud

@@ -30,7 +30,7 @@ export type Look = {
 
 const now: Look = {
   name: 'As it was', sun: [0.5, 0.2118, -0.78], tint: [1, 0.88, 0.6], power: 9, sky: [0.42, 0.48, 0.6], fill: 1, cover: 0, above: 1, grey: 0, haze: 1, chop: 1,
-  deep: [0.007, 0.071, 0.112], loss: [0.62, 0.105, 0.085], glow: [0.10, 0.40, 0.56], exposure: 0.82, colour: 1.26, contrast: 0.6,
+  deep: [0.005, 0.040, 0.054], loss: [0.48, 0.095, 0.085], glow: [0.15, 0.35, 0.33], exposure: 0.95, colour: 1.03, contrast: 0.6,
   shadows: [0.97, 1, 1.04], lights: [1.035, 1, 0.955], grain: 0.014, lens: 0, bloom: 0.035,
 }
 

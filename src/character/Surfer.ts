@@ -273,6 +273,11 @@ export class Surfer {
     for (const m of [this.skin.head, this.teeth, this.hair.mesh.material as THREE.Material, ...this.shaded]) m.colorWrite = m.depthWrite = !hide
   }
 
+  /** How far off the lens is, in metres. */
+  seenFrom(metres: number) {
+    this.hair.seenFrom(metres)
+  }
+
   /** Where his face is, for the camera. */
   face(out: THREE.Vector3) {
     return out.setFromMatrixPosition(this.headWorld)

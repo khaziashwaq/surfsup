@@ -27,7 +27,7 @@ export class Sound {
   private mouth = this.ctx.createBiquadFilter()
   private spoken: AudioBuffer | undefined
   private speaking: AudioBufferSourceNode | undefined
-  private loops: Record<string, { gain: GainNode; start: (at: number) => void }> = {}
+  private loops: Record<string, { gain: GainNode; pan: StereoPannerNode; src: () => AudioBufferSourceNode | undefined; start: (at: number) => void }> = {}
   private rode = false
   private takes: Record<string, { buffer: AudioBuffer; length: number; last: number }> = {}
   private broke = -1 // the last wave heard breaking
@@ -105,7 +105,8 @@ export class Sound {
     const { ctx } = this
     const gain = ctx.createGain()
     gain.gain.value = 0
-    gain.connect(this.filter)
+    const pan = ctx.createStereoPanner()
+    gain.connect(pan).connect(this.filter)
     let src: AudioBufferSourceNode | undefined
     const start = (at: number) => {
       src?.stop()
@@ -119,11 +120,11 @@ export class Sound {
       src.start(0, at)
     }
     start(from)
-    this.loops[name] = { gain, start }
+    this.loops[name] = { gain, pan, src: () => src, start }
   }
 
   /** One of several takes, never the same twice running, and never quite the same pitch. */
-  private play(name: string, volume: number, rate = 1) {
+  private play(name: string, volume: number, rate = 1, side = 0) {
     const t = this.takes[name]
     if (!t) return
     const count = Math.round(t.buffer.duration / t.length)
@@ -133,7 +134,9 @@ export class Sound {
     src.buffer = t.buffer
     src.playbackRate.value = rate * (0.96 + Math.random() * 0.08)
     gain.gain.value = volume * (0.85 + Math.random() * 0.3)
-    src.connect(gain).connect(this.filter)
+    const pan = this.ctx.createStereoPanner()
+    pan.pan.value = side
+    src.connect(gain).connect(pan).connect(this.filter)
     src.start(0, t.last * t.length + 0.03, t.length - 0.06)
   }
 
@@ -152,6 +155,13 @@ export class Sound {
 
   crash(hard: number) {
     this.play('crash', hard, 1.05 - 0.2 * hard)
+  }
+
+  /** Board and rider coming down together: the crack of the deck, and the weight behind it. */
+  land(hard: number) {
+    this.play('slap', 0.5 + 0.5 * hard, 0.85)
+    this.play('crash', 0.55 * hard, 1.3)
+    this.tone(95, this.ctx.currentTime, 0.22, 0.35 * hard, 42)
   }
 
   lengthOf(line: string) {
@@ -272,7 +282,8 @@ export class Sound {
   }
   private hiss: AudioBuffer | undefined
 
-  update(surf: SurfPhysics, score: number) {
+  /** `ears` is the way the listener faces, in radians, so that the wave is heard from the side it is on. */
+  update(surf: SurfPhysics, score: number, ears: number) {
     const { ctx } = this
     const t = ctx.currentTime
     const w = surf.wave
@@ -281,16 +292,24 @@ export class Sound {
     const riding = surf.mode === 'stand'
     const lifted = surf.mode === 'prone' && surf.caught
     const under = surf.under > 0.4
+    const { aloft } = surf
+    // Which side the white water is on, for someone looking that way. Close to it, or under it, it is all around.
+    const wide = smoothstep(-3, 5, w?.face ?? 9)
+    const side = w ? w.side * Math.cos(ears) * 0.75 * wide * (under ? 0 : 1) : 0
+    this.loops.roar?.pan.pan.setTargetAtTime(side, t, 0.15)
+    // A rail biting hard hisses higher than a board running flat.
+    this.loops.rush?.src()?.playbackRate.setTargetAtTime(1.1 + 0.035 * surf.speed + 0.22 * Math.abs(surf.turn), t, 0.08)
+    this.loops.wind?.src()?.playbackRate.setTargetAtTime(0.85 + 0.04 * surf.speed + (aloft ? 0.2 : 0), t, 0.2)
     this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9, t, 0.05)
     this.level('sea', 0.75, 0.3)
     this.level('roar', near * (0.8 + 0.85 * pocket) * (under ? 1.6 : 1), 0.15)
-    this.level('rush', under ? 0.25 : clamp((surf.speed - 1.2) * 0.06, 0, 0.5) * (1 + 0.7 * Math.abs(surf.turn)), 0.1)
-    this.level('wind', riding ? clamp((surf.speed - 3) * 0.09, 0, 0.55) : 0.10, 0.25)
+    this.level('rush', aloft ? 0 : under ? 0.25 : clamp((surf.speed - 1.2) * 0.06, 0, 0.5) * (1 + 0.9 * Math.abs(surf.turn)), aloft ? 0.03 : 0.08)
+    this.level('wind', riding ? clamp((surf.speed - 3) * 0.09, 0, 0.55) * (aloft ? 1.35 : 1) : 0.10, aloft ? 0.08 : 0.25)
     this.level('birds', 0.2 * smoothstep(35, 100, surf.z) * (under ? 0 : 1), 0.8)
     // Each wave is heard once as it breaks over the place where he is.
     if (w && w.id !== this.broke && w.face < 1.5 && w.ahead < 10 && w.ahead > -6) {
       this.broke = w.id
-      this.crash(clamp(0.35 + 0.22 * w.size, 0.4, 1))
+      this.play('crash', clamp(0.35 + 0.22 * w.size, 0.4, 1), 0.95 - 0.06 * w.size, side)
     }
     // The world goes quiet as the wave lifts you, then opens up as you stand.
     this.filter.frequency.setTargetAtTime(under ? 320 : lifted ? 420 : surf.inBarrel ? 1500 : 16000, t, under ? 0.05 : lifted ? 0.08 : 0.15)

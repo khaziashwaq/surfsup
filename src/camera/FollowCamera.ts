@@ -52,12 +52,15 @@ export class FollowCamera {
 
   /** Out of his head: straight to the wide shot, as swinging out would pass close by him. */
   private stepOut(camera: THREE.PerspectiveCamera, surf: SurfPhysics) {
+    this.cuts++
     this.cut(surf)
     this.roll = 0
     camera.fov = this.shot.fov
     camera.near = 0.12
   }
 
+  /** Goes up each time the picture jumps to another lens, so that the film can melt one shot into the next. */
+  cuts = 0
   private was: SurfPhysics['mode'] = 'sit'
   private from = new THREE.Vector3()
   private gap = new THREE.Vector3()
@@ -182,7 +185,7 @@ export class FollowCamera {
 
     // He is seen getting to his feet. From then until the ride is over, you are him.
     if (this.view === 'eyes' && mode === 'stand' && surf.modeTime > SEEN) {
-      if (!this.eyes.on) this.yaw = this.pitch = 0
+      if (!this.eyes.on) this.cuts++, (this.yaw = this.pitch = 0)
       this.yaw = clamp(this.yaw, -2.5, 2.5)
       return this.eyes.update(camera, dt, time, sea, surf, rider, this.side, this)
     }

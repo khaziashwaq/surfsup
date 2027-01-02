@@ -21,7 +21,7 @@ export class Pace {
   }
 }
 
-/** Chooses how sharp the picture can be. Drops within a second when frames run late, and climbs back with care. */
+/** Chooses how sharp the picture can be. Drops within half a second when frames run late, and climbs back with care. */
 export class Sharpness {
   scale = 1
   private times: number[] = []
@@ -32,7 +32,8 @@ export class Sharpness {
   frame(delta: number) {
     this.times.push(delta)
     if (this.times.length < 24) return false
-    const mid = this.times.sort((a, b) => a - b)[12]
+    // Two frames in three must be on time. The middle one alone would hide every second frame being late.
+    const mid = this.times.sort((a, b) => a - b)[16]
     this.times = []
     if (mid > 0.021 && this.scale > 0.5) {
       this.ceiling = Math.max(0.5, this.scale - 0.04)
@@ -48,3 +49,6 @@ export class Sharpness {
     return true
   }
 }
+
+/** How sharp the picture is now, as a share of the best, for showing in the corner. */
+export const picture = { sharp: 1 }

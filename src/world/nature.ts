@@ -14,7 +14,9 @@ export function makeNature(gl: THREE.WebGLRenderer, scene: THREE.Object3D, files
   const wood = driftwood(scene, files.wood, files.ground.light)
   const grass = beachGrass(scene, amount.tufts)
   const rocks = boulders(scene, files.rocks, files.ground.light)
-  makeGround(scene, files.ground, amount.land, makeShade(gl, [...palms, ...wood, ...rocks, grass]))
-  makeForest(scene, files.trees, files.tilt, files.ground.light, amount.trees)
-  return new Reef(scene, files.rocks, files.coral, files.ground.light, amount.land)
+  const land = new THREE.Group() // what is big enough to show in the water
+  scene.add(land)
+  makeGround(land, files.ground, amount.land, makeShade(gl, [...palms, ...wood, ...rocks, grass]))
+  makeForest(land, files.trees, files.tilt, files.ground.light, amount.trees)
+  return { land, reef: new Reef(scene, files.rocks, files.coral, files.ground.light, amount.land) }
 }

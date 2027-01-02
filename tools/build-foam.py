@@ -1,44 +1,41 @@
-"""Builds public/foam.webp: a tiling height map of sea foam. Low values are the last
-threads of lace to vanish as foam thins out. Needs numpy and pillow."""
+"""Makes public/foam.webp: foam as it forms. Bubbles are carried about by turbulent water and gather where the surface converges.
+Red, green and blue are three sizes of it. Every value covers the same area, so "denser than 0.7" is always 30% of the sea. Tiles."""
 from pathlib import Path
 import numpy as np
+from scipy.ndimage import map_coordinates, gaussian_filter
 from PIL import Image
-S = 768
-rng = np.random.default_rng(3)
-yy, xx = np.mgrid[0:S, 0:S] / S
-
-def fbm(cells, octaves):
-    out, amp = np.zeros((S, S)), 1.0
-    for _ in range(octaves):
-        g = rng.random((cells, cells))
-        x, y = xx * cells, yy * cells
-        i, j = x.astype(int), y.astype(int)
-        f, h = x - i, y - j
-        f, h = f * f * (3 - 2 * f), h * h * (3 - 2 * h)
-        a = lambda dj, di: g[(j + dj) % cells, (i + di) % cells]
-        out += amp * ((a(0, 0) * (1 - f) + a(0, 1) * f) * (1 - h) + (a(1, 0) * (1 - f) + a(1, 1) * f) * h)
-        amp *= 0.5; cells *= 2
-    return (out - out.min()) / np.ptp(out)
-
-def cells(n, wx, wy, seed):
-    """Distance to the walls between bubbles (F2 - F1), tiling."""
-    r = np.random.default_rng(seed)
-    pts = r.random((n, n, 2))
-    x, y = (xx + wx) % 1 * n, (yy + wy) % 1 * n
-    i, j = x.astype(int), y.astype(int)
-    d1, d2 = np.full((S, S), 9.0), np.full((S, S), 9.0)
-    for dj in range(-2, 3):
-        for di in range(-2, 3):
-            p = pts[(j + dj) % n, (i + di) % n]
-            d = np.hypot(i + di + p[..., 0] - x, j + dj + p[..., 1] - y)
-            d2 = np.where(d < d1, d1, np.minimum(d2, d)); d1 = np.minimum(d1, d)
-    return d2 - d1
-
-wx, wy = (fbm(4, 5) - 0.5) * 0.16, (fbm(4, 5) - 0.5) * 0.16
-big, mid, small = cells(7, wx, wy, 1), cells(17, wx * 0.7, wy * 0.7, 2), cells(44, wx * 0.3, wy * 0.3, 5)
-lace = np.minimum(big * 1.25, 0.16 + mid * 0.95)
-lace = np.minimum(lace, 0.34 + small * 0.75)
-v = lace * 0.72 + fbm(6, 6) * 0.42 + rng.random((S, S)) * 0.03
-rank = np.empty(S * S); rank[np.argsort(v.ravel())] = np.linspace(0, 1, S * S)  # value = share of area covered
-img = 1 - rank.reshape(S, S)
-Image.fromarray((img * 255).astype('uint8')).save(Path(__file__).parent.parent / 'public/foam.webp', quality=82)
+QUALITY=82
+N=1024; rng=np.random.default_rng(5)
+def field(M, lo, hi, slope, r):
+    k=np.fft.fftfreq(M)*M; kx,ky=np.meshgrid(k,k); m=np.hypot(kx,ky); m[0,0]=1
+    a=np.where((m>=lo)&(m<=hi), m**slope, 0)
+    return kx,ky,m,a,(r.normal(size=(M,M))+1j*r.normal(size=(M,M)))*a
+def flow(M, lo, hi, slope, conv, r):
+    kx,ky,m,a,psi=field(M,lo,hi,slope,r); phi=field(M,lo,hi,slope,r)[4]
+    u=np.real(np.fft.ifft2(1j*ky*psi*(1-conv)+1j*kx*phi*conv)); v=np.real(np.fft.ifft2(-1j*kx*psi*(1-conv)+1j*ky*phi*conv))
+    s=np.sqrt((u*u+v*v).mean()); return u/s, v/s
+def gather(lo, hi, steps, dist, conv, n, seed):
+    """n bubbles drift through a slowly changing flow; returns how many ended up in each pixel."""
+    r=np.random.default_rng(seed); M=512; p=r.random((2,n)).astype(np.float32)*M
+    a=flow(M,lo,hi,-2.6,conv,r); b=flow(M,lo,hi,-2.6,conv,r)
+    for i in range(steps):
+        t=i/steps; c=np.cos(t*np.pi/2); s=np.sin(t*np.pi/2)
+        u=(a[0]*c+b[0]*s).astype(np.float32); v=(a[1]*c+b[1]*s).astype(np.float32); d=dist/steps
+        du=map_coordinates(u,(p[1],p[0]),order=1,mode='grid-wrap'); dv=map_coordinates(v,(p[1],p[0]),order=1,mode='grid-wrap')
+        p[0]=(p[0]+du*d)%M; p[1]=(p[1]+dv*d)%M
+    q=p*(N/M); x=q[0].astype(int)%N; y=q[1].astype(int)%N
+    return np.bincount(y*N+x,minlength=N*N).reshape(N,N).astype(np.float32)/(n/N/N)
+def rank(a):
+    """Evens out the values, so a threshold of 0.3 leaves 30% covered, whatever the picture."""
+    o=np.empty(a.size,np.float32); o[np.argsort(a,axis=None,kind='stable')]=np.linspace(0,1,a.size); return o.reshape(a.shape)
+if __name__=='__main__':
+    n=int(3.2e6)
+    big=gather(2,14,26,34,.50,n,1); mid=gather(6,34,22,13,.55,n,2); fine=gather(20,90,16,4.6,.6,n,3)
+    g=lambda a,s:gaussian_filter(a,s,mode='wrap')
+    L=lambda a:np.log1p(a)
+    A=L(g(big,1.1)); B=L(g(mid,1.0)); C=L(g(fine,.8)); soft=L(g(big,7))
+    web=rank(A*1.0+soft*.9+B*.42+C*.2+g(rng.normal(size=(N,N)),.7)*.16)
+    lace=rank(B*1.0+L(g(mid,5))*.7+C*.35+g(rng.normal(size=(N,N)),.7)*.16)
+    bub=rank(C+g(rng.normal(size=(N,N)),.9)*.5)
+    out=np.stack([web,lace,bub],-1)
+    Image.fromarray((out*255).astype(np.uint8)).save(Path(__file__).parent.parent/'public/foam.webp',quality=QUALITY)

@@ -12,7 +12,7 @@ export const airGLSL = /* glsl */ `
     vec3 v = p - cameraPosition; float d = length(v), up = max(p.y, 1.0) / 240.0; v /= d;
     d *= (1.0 - exp(-up)) / up; // the air thins with height
     vec3 T = exp(-d * vec3(3.4e-4, 4.5e-4, 6.6e-4));
-    vec3 air = textureLod(uSky, vec3(v.x, 0.05 + 0.4 * max(v.y, 0.0), v.z), 5.0).rgb;
+    vec3 air = textureLod(uSky, vec3(v.x, 0.05 + 0.4 * max(v.y, 0.0), v.z), 3.0).rgb;
     air = mix(air, vec3(dot(air, vec3(0.25, 0.6, 0.15))) * vec3(0.98, 1.0, 1.06), 0.45); // salt haze is paler than the sky above it
     return col * T + air * (1.0 - T);
   }

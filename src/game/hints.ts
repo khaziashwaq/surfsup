@@ -29,6 +29,7 @@ export function hintFor(surf: SurfPhysics, rides: number, sharks: Sharks): { hin
     if (inWay && !surf.inBarrel) return say('SHARK!', true)
     if (surf.inBarrel) return say('BARREL!', true)
     if (surf.ride.time < 2.5 && learning) return say(`Turn along the wave: ${(w?.side ?? 1) > 0 ? key.left : key.right}`)
+    if (rides > 1 && rides < 9 && surf.speed > 5.5 && (w?.ahead ?? 9) < 2.6 && surf.vy > 1 && !surf.aloft) return say(`${key.pop} at the top to jump`)
     return say('')
   }
   if (mode === 'done' || mode === 'wipeout' || mode === 'climb') return say('')

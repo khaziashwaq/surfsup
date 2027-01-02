@@ -10,7 +10,7 @@ const SHELF = 3.2
 const SPAWN = 200
 
 export type Breaker = { id: number; z: number; peakX: number; size: number; out: number; age: number; fast: number; /** the one they will talk about tonight */ bomb: boolean }
-type Layer = { kx: number; kz: number; w: number; a: number; q: number }
+type Layer = { kx: number; kz: number; /** which way it runs */ dx: number; dz: number; w: number; a: number; q: number }
 
 /** Distance along the crest from the breaking edge: positive is open face, negative has broken. */
 export function openFace(b: Breaker, x: number) {
@@ -44,14 +44,14 @@ export class OceanField implements OceanSampler {
     this.random = random
     this.layers = swells.map((s) => {
       const k = (Math.PI * 2) / s.length
-      return { kx: Math.sin(s.angle) * k, kz: Math.cos(s.angle) * k, w: Math.sqrt(G * k), a: s.height, q: s.steepness * s.height }
+      return { kx: Math.sin(s.angle) * k, kz: Math.cos(s.angle) * k, dx: Math.sin(s.angle), dz: Math.cos(s.angle), w: Math.sqrt(G * k), a: s.height, q: s.steepness * s.height }
     })
     this.nextWave = spec.gap
   }
 
   size(b: Breaker) {
     // Out of the deep as a low swell, then standing up as it feels the bottom.
-    return b.size * smoothstep(-SPAWN, -SPAWN + 70, b.z) * lerp(0.65, 1, smoothstep(-70, this.spec.breakZ, b.z)) * (1 - smoothstep(...this.spec.fadeZ, b.z))
+    return b.size * smoothstep(-SPAWN, -SPAWN + 70, b.z) * lerp(0.65, 1, smoothstep(-70, this.spec.breakZ, b.z)) * (1 - smoothstep(this.spec.fadeZ[0], this.spec.fadeZ[1], b.z))
   }
 
   /** The wave's cross-section at distance d along it. Kept in step with waveSurface() in wavesGLSL.ts. */
@@ -72,13 +72,13 @@ export class OceanField implements OceanSampler {
     let x = a
     let y = 0
     let z = c
-    const deep = 1 - smoothstep(...SWELL_FADE, c)
+    // Asked for hundreds of times a frame, so nothing here may leave anything behind to be swept up.
+    const deep = 1 - smoothstep(SWELL_FADE[0], SWELL_FADE[1], c)
     if (deep > 0) for (const l of this.layers) {
       const ph = l.kx * a + l.kz * c - l.w * this.time
       const s = Math.sin(ph)
-      const k = Math.hypot(l.kx, l.kz)
-      x -= (l.q * l.kx * s * deep) / k
-      z -= (l.q * l.kz * s * deep) / k
+      x -= l.q * l.dx * s * deep
+      z -= l.q * l.dz * s * deep
       y += l.a * Math.cos(ph) * deep
     }
     for (const b of this.breakers) {
@@ -123,7 +123,7 @@ export class OceanField implements OceanSampler {
     const e = 0.08
     const nx = this.height(x - e, z) - this.height(x + e, z)
     const nz = this.height(x, z - e) - this.height(x, z + e)
-    const l = Math.hypot(nx, 2 * e, nz)
+    const l = Math.sqrt(nx * nx + 4 * e * e + nz * nz)
     out.x = nx / l
     out.y = (2 * e) / l
     out.z = nz / l
@@ -135,13 +135,12 @@ export class OceanField implements OceanSampler {
     let vx = 0
     let vy = 0
     let vz = 0
-    const deep = 1 - smoothstep(...SWELL_FADE, c)
+    const deep = 1 - smoothstep(SWELL_FADE[0], SWELL_FADE[1], c)
     if (deep > 0) for (const l of this.layers) {
       const ph = l.kx * a + l.kz * c - l.w * this.time
-      const k = Math.hypot(l.kx, l.kz)
       const run = l.q * l.w * Math.cos(ph) * deep
-      vx += (run * l.kx) / k
-      vz += (run * l.kz) / k
+      vx += run * l.dx
+      vz += run * l.dz
       vy += l.a * l.w * Math.sin(ph) * deep
     }
     const speed = this.spec.speed
