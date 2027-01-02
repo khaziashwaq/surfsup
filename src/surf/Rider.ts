@@ -29,6 +29,7 @@ export type Aim = {
   planted: Record<End, number> // 1 where a hand or foot is holding on
   lying: number // 1 when the board carries his chest as well
   effort: number // 0..1, how hard he pulls himself into place
+  brace?: number // 0..1, everything tight for an impact
 }
 /** What carries him: where it is, and how it moves. */
 type Carrier = { at: Vec3; rot: Quat; v: Vec3; w: Vec3 }
@@ -236,6 +237,7 @@ export class Rider implements LooseBodies {
     for (const { part: { bone } } of this.pieces) goal[bone] = blend(was!.turns[bone], aim.turns[bone], t)
     const standing = this.mode === 'stand' || this.mode === 'done' || this.mode === 'wade'
     this.weigh()
+    const brace = 1 + 1.6 * (aim.brace ?? 0)
     for (const p of this.pieces) {
       if (!p.up) continue
       const b = p.part.bone
@@ -252,7 +254,7 @@ export class Rider implements LooseBodies {
       const leg = /Leg/.test(b)
       // With weight on them his legs are soft, to take the bumps. Swinging free, they are as quick as he can make them.
       const free = leg && standing ? 1 - aim.planted[b.startsWith('Left') ? 'LeftFoot' : 'RightFoot'] : 0
-      this.muscle(p, at, atMost(vec(go.x * moving, go.y * moving, go.z * moving), 9 + 5 * free), dt, (1.7 + 0.9 * free) * aim.effort, leg && standing ? lerp(0.75, 1.35, free) : 1)
+      this.muscle(p, at, atMost(vec(go.x * moving, go.y * moving, go.z * moving), 9 + 5 * free), dt, (1.7 + 0.9 * free) * aim.effort * (leg ? 1 : brace), leg && standing ? lerp(0.75, 1.35, free) : 1)
     }
 
     this.stand(t, moving, dt)
@@ -348,7 +350,8 @@ export class Rider implements LooseBodies {
     Object.assign(deck.at, at)
     deck.rot = q
     // He leans into whatever the board is doing, so that his weight goes through his feet.
-    const felt = vec(this.pull.x, Math.max(this.pull.y * 0.4 + G, 3), this.pull.z)
+    // In the air he feels nothing at all, and stays over the board.
+    const felt = surf.aloft ? tilt : vec(this.pull.x, Math.max(this.pull.y * 0.4 + G, 3), this.pull.z)
     Object.assign(this.weight, turn(unit(felt), conj(q)))
     this.load = lerp(this.load, long(vec(this.pull.x, this.pull.y + G, this.pull.z)) / G, damp(12, dt))
   }
@@ -390,9 +393,10 @@ export class Rider implements LooseBodies {
       const kd = m * 2 * z * w
       // He sees sideways pushes coming and braces for most of them. Bumps from below he takes with his knees.
       const see = onFeet ? 0.75 : 0.9
-      const px = this.pull.x * see
-      const pz = this.pull.z * see
-      const py = onFeet ? this.pull.y * 0.35 : this.pull.y * see
+      // Falling together with the board he has no weight to hold up, and it has nothing to push him with.
+      const px = this.flying ? 0 : this.pull.x * see
+      const pz = this.flying ? 0 : this.pull.z * see
+      const py = this.flying ? -G : onFeet ? this.pull.y * 0.35 : this.pull.y * see
       const wet = 1 - 0.85 * this.byBone.Hips.wet
       const g = kd + kp * dt
       const f = vec(
@@ -420,7 +424,7 @@ export class Rider implements LooseBodies {
       bones.push(root, vec(), f.x, f.y, f.z, dt * g * k)
       const q0 = mul(deck.rot, blend(was.turns.Hips, aim.turns.Hips, t))
       const go = turn(toVector(mul(aim.turns.Hips, conj(was.turns.Hips))), deck.rot)
-      this.steer(root, q0, add(deck.w, atMost(go, 6 / Math.max(moving, 1)), moving), 7, onFeet ? 14 : 13, 600 * aim.effort * Math.max(onFeet ? Math.max(feet, hands, aim.lying) : 1, 0.2), dt)
+      this.steer(root, q0, add(deck.w, atMost(go, 6 / Math.max(moving, 1)), moving), 7, onFeet ? 14 : 13, 600 * (1 + 1.6 * (aim.brace ?? 0)) * aim.effort * Math.max(onFeet ? Math.max(feet, hands, aim.lying) : 1, 0.2), dt)
     }
     // Chest, when he is lying on it, or holding it up on his arms.
     const prop = Math.max(aim.lying, onFeet || mode === 'climb' ? hands * (1 - 0.6 * feet) : 0)

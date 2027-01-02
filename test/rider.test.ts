@@ -138,19 +138,29 @@ for (const who of [1, 4, 6]) {
   })
 }
 
-test('jumping off the lip, he and the board fly together and his feet stay on it', () => {
-  const m = man(1, 0.6)
+test('jumping off the lip, his feet stay on the board, and he neither flies nor lands bent double', () => {
+  const m = man(1, 0.3)
   const { surf: s, rider } = m
   let up = false
   let flown = 0
   let off = 0
-  for (let i = 0; i < 60 * 60 && s.mode !== 'wipeout' && flown < 2.5; i++) {
+  let bent = 0
+  let since = 9
+  for (let i = 0; i < 60 * 60 && s.mode !== 'wipeout' && flown < 4; i++) {
     const w = s.wave
     const high = w ? w.ahead / (w.size / 2) : 0
     if (s.mode === 'stand' && !s.aloft && !up && s.modeTime > 1.5 && high > 2.6 && s.speed > 6.5) up = true
     if (up && high < -0.3) up = false
     const input = rides(m, (side) => side * (s.aloft ? 0.9 : up ? 2.1 : 0.55))
     m.step(up && high < 1.6 && !s.aloft ? { ...input, pop: true } : input)
+    since = s.aloft ? 0 : since + 1 / 60
+    if (s.mode === 'stand' && since < 0.8) {
+      const [hips, head] = [rider.where('Hips').at, rider.where('Head').at]
+      // Climbing the face the board points at the sky and he stays upright: bent is away from the board's up and from the world's.
+      const back = { x: head.x - hips.x, y: head.y - hips.y, z: head.z - hips.z }
+      const tip = (v: typeof back) => Math.atan2(Math.hypot(v.x, v.z), v.y)
+      bent = Math.max(bent, Math.min(tip(back), tip(turn(back, conj(rider.deck.rot)))))
+    }
     if (!s.aloft) continue
     flown += 1 / 60
     for (const b of ['LeftFoot', 'RightFoot'] as const) {
@@ -159,7 +169,8 @@ test('jumping off the lip, he and the board fly together and his feet stay on it
       off = Math.max(off, Math.hypot(at.x - rider.deck.at.x - want.x, at.y - rider.deck.at.y - want.y, at.z - rider.deck.at.z - want.z))
     }
   }
-  assert.ok(flown > 1.5, `in the air for only ${flown.toFixed(1)} s`)
+  assert.ok(flown > 3, `in the air for only ${flown.toFixed(1)} s`)
+  assert.ok(bent < 1.15, `his body tipped ${bent.toFixed(2)} rad over`)
   assert.ok(off < 0.08, `a foot came ${off.toFixed(2)} m away from the board`)
   sound(m)
 })

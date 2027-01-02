@@ -141,7 +141,7 @@ export class Moves {
     return {
       hips: at('Hips'), chest: at('Spine2'), turns, ends: Object.fromEntries(ENDS.map((e: End) => [e, at(e)])) as Aim['ends'], planted,
       lying: mode === 'wade' ? 0 : smoothstep(0.75, 0.35, upright) * (mode === 'stand' ? smoothstep(0.52, 0.3, this.pose.hips[1]) : 1),
-      effort: lerp(0.35, 1, smoothstep(0, 0.8, this.back)),
+      effort: lerp(0.35, 1, smoothstep(0, 0.8, this.back)), brace: mode === 'stand' ? this.landing : 0,
     }
   }
 
@@ -204,11 +204,11 @@ export class Moves {
     const toe = Math.max(0, -s)
     const fast = smoothstep(5, 9, surf.speed)
     // He gets low for speed, for a hard turn, and under the lip.
-    // Knees up under him in the air; straight down into them again as he lands.
+    // Going up his knees come up under him. Coming down he reaches for the water, so that he has legs to land on, and sinks into them.
     const { aloft } = surf
     this.flying = lerp(this.flying, aloft ? 1 : 0, damp(aloft ? 9 : 5, dt))
     this.landing = aloft ? 1 : this.landing * (1 - damp(3.2, dt))
-    this.crouch = lerp(this.crouch, clamp((surf.inBarrel ? 0.9 : 0) + fast * 0.25 + Math.abs(s) * 0.35 + (aloft ? 0.7 : 0.75 * this.landing), 0, 1), damp(aloft || this.landing > 0.3 ? 11 : 6, dt))
+    this.crouch = lerp(this.crouch, clamp((surf.inBarrel ? 0.9 : 0) + fast * 0.25 + Math.abs(s) * 0.35 + (aloft ? 0.75 * smoothstep(-2.2, 1.5, surf.vy) - 0.5 * smoothstep(-1, -3, surf.vy) : 0.55 * smoothstep(0, 0.5, 1 - this.landing) * this.landing), 0, 1), damp(aloft || this.landing > 0.3 ? 11 : 6, dt))
     const p = mix(RIDE, BARREL, this.crouch)
     const drift = Math.sin(time * 1.1) * 0.6 + Math.sin(time * 1.9 + 1) * 0.4 // weight creeping between the feet
     const to = (a: V3, x: number, y: number, z = 0): V3 => [a[0] + x, a[1] + y, a[2] + z]
